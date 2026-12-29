@@ -1,0 +1,966 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Scantastic</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --surface: Canvas;
+      --surface-raised: color-mix(in srgb, Canvas 92%, CanvasText 8%);
+      --text: CanvasText;
+      --muted: color-mix(in srgb, CanvasText 65%, Canvas 35%);
+      --line: color-mix(in srgb, CanvasText 18%, Canvas 82%);
+      --accent: #477be8;
+      --danger: #c33;
+      --scanner-width: 320px;
+      --scanner-height: 270px;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      min-width: 280px;
+      min-height: 100vh;
+      color: var(--text);
+      background: var(--surface);
+    }
+
+    button, select, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+
+    .layout {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--scanner-width);
+      grid-template-areas: "list scanner";
+      gap: 20px;
+      padding: 20px;
+      align-items: start;
+    }
+
+    .scan-list { grid-area: list; min-width: 0; }
+    .scanner {
+      grid-area: scanner;
+      position: sticky;
+      top: 20px;
+      justify-self: end;
+      width: min(100%, var(--scanner-width));
+      height: var(--scanner-height);
+      min-width: 260px;
+      min-height: 210px;
+      max-width: min(760px, calc(100vw - 24px));
+      max-height: min(75vh, 760px);
+      overflow: hidden;
+      resize: both;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--surface-raised);
+      box-shadow: 0 8px 26px color-mix(in srgb, CanvasText 10%, transparent);
+    }
+
+    .scanner[hidden] { display: none; }
+    .scanner-head {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .icon-button, .small-button {
+      display: inline-grid;
+      place-items: center;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 10px;
+      min-width: 36px;
+      min-height: 34px;
+      padding: 6px 9px;
+    }
+
+    .icon-button:hover, .small-button:hover { background: var(--surface-raised); }
+    .icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+    .scanner-controls { display: flex; align-items: center; gap: 7px; }
+    .camera-select {
+      max-width: 160px;
+      min-width: 0;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 8px;
+      padding: 6px;
+    }
+    .camera-select[hidden] { display: none; }
+
+    .viewfinder {
+      height: calc(100% - 48px);
+      position: relative;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      background:
+        linear-gradient(135deg, color-mix(in srgb, CanvasText 3%, Canvas), color-mix(in srgb, CanvasText 9%, Canvas));
+    }
+    .viewfinder video { display: none !important; }
+
+    .viewfinder::before {
+      content: "";
+      position: absolute;
+      inset: 14%;
+      border: 2px solid color-mix(in srgb, var(--accent) 90%, white);
+      border-radius: 15px;
+      box-shadow: 0 0 0 999px color-mix(in srgb, CanvasText 20%, transparent);
+      pointer-events: none;
+    }
+
+    .viewfinder::after {
+      content: "";
+      position: absolute;
+      width: 72%;
+      height: 2px;
+      top: 50%;
+      background: color-mix(in srgb, var(--accent) 85%, white);
+      box-shadow: 0 0 8px var(--accent);
+      animation: sweep 2.4s ease-in-out infinite alternate;
+      pointer-events: none;
+    }
+
+    @keyframes sweep { from { transform: translateY(-45px); } to { transform: translateY(45px); } }
+    .viewfinder.is-off::before, .viewfinder.is-off::after { display: none; }
+    .viewfinder-status {
+      z-index: 1;
+      max-width: 86%;
+      max-height: 68%;
+      overflow: auto;
+      padding: 5px 8px;
+      border-radius: 7px;
+      background: color-mix(in srgb, Canvas 78%, transparent);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+      text-align: center;
+    }
+
+    .camera-video { display: none; }
+    .html5-scanner {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .html5-scanner video, .html5-scanner canvas { display: none !important; }
+    .resize-handle {
+      position: absolute;
+      z-index: 4;
+      left: 0;
+      bottom: 0;
+      width: 32px;
+      height: 32px;
+      touch-action: none;
+      cursor: nesw-resize;
+    }
+
+    .resize-handle::after {
+      content: "";
+      position: absolute;
+      left: 7px;
+      bottom: 7px;
+      width: 12px;
+      height: 12px;
+      border-left: 2px solid var(--muted);
+      border-bottom: 2px solid var(--muted);
+    }
+
+    .resize-guide {
+      position: fixed;
+      z-index: 10;
+      inset: 0;
+      pointer-events: none;
+      display: none;
+      border: 3px dashed var(--accent);
+    }
+    .resize-guide.active { display: block; }
+    .restore-scanner {
+      position: fixed;
+      z-index: 8;
+      right: 16px;
+      top: 16px;
+    }
+
+    .list-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 48px;
+      margin-bottom: 14px;
+    }
+
+    .scan-list h1 { margin: 0; font-size: 1.35rem; font-weight: 650; }
+    .list-actions { position: relative; }
+    .menu-panel {
+      position: absolute;
+      z-index: 5;
+      right: 0;
+      top: calc(100% + 6px);
+      display: grid;
+      gap: 5px;
+      min-width: 150px;
+      padding: 7px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: 0 8px 24px color-mix(in srgb, CanvasText 15%, transparent);
+    }
+    .menu-panel[hidden] { display: none; }
+    .menu-panel button { text-align: left; border: 0; background: transparent; padding: 9px; border-radius: 7px; }
+    .menu-panel button:hover { background: var(--surface-raised); }
+    .scan-items { display: grid; gap: 9px; }
+    .scan-item {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface-raised);
+      overflow: hidden;
+    }
+    .scan-summary {
+      width: 100%;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 12px;
+      align-items: center;
+      text-align: left;
+      border: 0;
+      background: transparent;
+      padding: 13px 15px;
+    }
+    .scan-code { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .scan-name { color: var(--muted); font-size: .92rem; grid-column: 1; overflow-wrap: anywhere; }
+    .expand-mark { grid-column: 2; grid-row: 1 / span 2; transition: transform .15s ease; }
+    .scan-item.expanded .expand-mark { transform: rotate(180deg); }
+    .scan-details { padding: 0 15px 14px; border-top: 1px solid var(--line); }
+    .detail-grid { display: grid; grid-template-columns: minmax(90px, .7fr) minmax(0, 2fr); gap: 7px 12px; margin: 12px 0; font-size: .9rem; }
+    .detail-grid dt { color: var(--muted); }
+    .detail-grid dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .delete-button { color: var(--danger); }
+    .empty { color: var(--muted); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    input[type=file] { display: none; }
+
+    @media (max-width: 720px) {
+      .layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "scanner" "list";
+        gap: 16px;
+        padding: 12px;
+      }
+      .scanner {
+        position: relative;
+        top: auto;
+        justify-self: end;
+        width: min(var(--scanner-width), calc(100vw - 24px));
+      }
+      .scan-list h1 { font-size: 1.2rem; }
+    }
+  </style>
+</head>
+<body>
+  <main class="layout">
+    <section class="scan-list" aria-labelledby="list-title">
+      <header class="list-head">
+        <h1 id="list-title">Scans</h1>
+        <div class="list-actions">
+          <button class="icon-button" id="list-menu-button" type="button" aria-label="Import or export scans" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg>
+          </button>
+          <div class="menu-panel" id="list-menu" hidden>
+            <button type="button" id="export-json">Export JSON</button>
+            <button type="button" id="export-csv">Export CSV</button>
+            <button type="button" id="import-button">Import file</button>
+          </div>
+          <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv">
+        </div>
+      </header>
+      <div id="scan-items" class="scan-items" aria-live="polite"></div>
+    </section>
+
+    <section class="scanner" id="scanner" aria-label="Barcode scanner">
+      <header class="scanner-head">
+        <div class="scanner-controls" id="scanner-controls" hidden>
+          <label class="sr-only" for="camera-select">Camera</label>
+          <select class="camera-select" id="camera-select" aria-label="Camera"></select>
+          <button class="small-button" id="torch-button" type="button" aria-label="Toggle flashlight" title="Flashlight" hidden>⚡</button>
+          <button class="small-button" id="image-scan-button" type="button">Image</button>
+          <input id="image-file" type="file" accept="image/*">
+        </div>
+        <button class="icon-button" id="scanner-options" type="button" aria-label="Scanner options" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 13.5 1.2.9-1.2 2.1-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-2.5l-.4-1.4a7.9 7.9 0 0 1-1.7 0l-.8 1.2-2.2-1.2.5-1.4a7.8 7.8 0 0 1-.9-1.5l-1.5-.2v-2.5l1.4-.4a7.9 7.9 0 0 1 0-1.7l-1.2-.8 1.2-2.2 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h2.5l.4 1.4a7.9 7.9 0 0 1 1.7 0l.8-1.2 2.2 1.2-.5 1.4a7.8 7.8 0 0 1 .9 1.5l1.5.2v2.5l-1.4.4a7.9 7.9 0 0 1 0 1.7Z"/></svg>
+        </button>
+        <button class="icon-button" id="hide-scanner" type="button" aria-label="Hide scanner" title="Hide scanner">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div class="viewfinder is-off" id="viewfinder">
+        <video class="camera-video" id="camera-video" playsinline muted></video>
+        <div class="html5-scanner" id="html5-scanner" aria-hidden="true"></div>
+        <div class="viewfinder-status" id="scanner-status" role="status"></div>
+        <div class="resize-handle" id="resize-handle" aria-label="Resize scanner"></div>
+      </div>
+    </section>
+  </main>
+  <div class="resize-guide" id="resize-guide"></div>
+  <button class="icon-button restore-scanner" id="restore-scanner" type="button" aria-label="Show scanner" title="Show scanner" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 12h8"/></svg>
+  </button>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const STORAGE_KEY = "scantastic.scans.v1";
+      const SETTINGS_KEY = "scantastic.settings.v1";
+      const scanner = document.getElementById("scanner");
+      const restoreButton = document.getElementById("restore-scanner");
+      const video = document.getElementById("camera-video");
+      const finder = document.getElementById("viewfinder");
+      const status = document.getElementById("scanner-status");
+      const cameraSelect = document.getElementById("camera-select");
+      const controls = document.getElementById("scanner-controls");
+      const torchButton = document.getElementById("torch-button");
+      const menu = document.getElementById("list-menu");
+      const fileInput = document.getElementById("import-file");
+      let scans = loadScans();
+      let settings = loadSettings();
+      let stream = null;
+      let scannerEngine = null;
+      let scanGeneration = 0;
+      let nativeLoop = false;
+      let torchOn = false;
+      let lastCode = "";
+      let lastCodeAt = 0;
+      let optionsOpen = false;
+
+      applySettings();
+      renderScans();
+
+      function loadScans() {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+          return Array.isArray(parsed) ? parsed.filter(isScan) : [];
+        } catch (error) {
+          console.error("Could not read saved scans:", error);
+          return [];
+        }
+      }
+
+      function loadSettings() {
+        try {
+          const value = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+          return {
+            hidden: value.hidden === true,
+            width: clamp(Number(value.width) || 320, 260, maxScannerWidth()),
+            height: clamp(Number(value.height) || 270, 210, Math.min(window.innerHeight * .75, 760)),
+            cameraId: typeof value.cameraId === "string" ? value.cameraId : ""
+          };
+        } catch (error) {
+          console.error("Could not read scanner settings:", error);
+          return { hidden: false, width: 320, height: 270, cameraId: "" };
+        }
+      }
+
+      function persistScans() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(scans));
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      function persistSettings() {
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      function applySettings() {
+        scanner.hidden = settings.hidden;
+        restoreButton.hidden = !settings.hidden;
+        document.documentElement.style.setProperty("--scanner-width", settings.width + "px");
+        document.documentElement.style.setProperty("--scanner-height", settings.height + "px");
+      }
+
+      function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+      }
+
+      function maxScannerWidth() {
+        return Math.min(760, window.innerWidth - (window.innerWidth <= 720 ? 24 : 60));
+      }
+
+      function isScan(value) {
+        return value && typeof value === "object" && typeof value.code === "string" &&
+          typeof value.name === "string" && typeof value.scannedAt === "string";
+      }
+
+      function showError(error) {
+        const name = error && typeof error.name === "string" ? error.name : "Error";
+        const message = error && typeof error.message === "string" ? error.message : String(error);
+        status.textContent = name + ": " + message;
+        finder.classList.add("is-off");
+      }
+
+      function renderScans() {
+        const root = document.getElementById("scan-items");
+        root.replaceChildren();
+        if (!scans.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          root.append(empty);
+          return;
+        }
+        scans.forEach(function (scan, index) {
+          const item = document.createElement("article");
+          item.className = "scan-item";
+          const summary = document.createElement("button");
+          summary.type = "button";
+          summary.className = "scan-summary";
+          summary.setAttribute("aria-expanded", "false");
+          const code = document.createElement("span");
+          code.className = "scan-code";
+          code.textContent = scan.code;
+          const name = document.createElement("span");
+          name.className = "scan-name";
+          name.textContent = scan.name || scan.code;
+          const mark = document.createElement("span");
+          mark.className = "expand-mark";
+          mark.setAttribute("aria-hidden", "true");
+          mark.textContent = "⌄";
+          summary.append(code, name, mark);
+          const details = document.createElement("div");
+          details.className = "scan-details";
+          details.hidden = true;
+          const dl = document.createElement("dl");
+          dl.className = "detail-grid";
+          const fields = [
+            ["Scanned", new Date(scan.scannedAt).toLocaleString()],
+            ["Source", scan.source || "Barcode"],
+            ...Object.entries(scan.details || {}).filter(function (entry) {
+              return entry[1] !== null && entry[1] !== undefined && String(entry[1]).trim() !== "";
+            }).map(function (entry) { return [entry[0], String(entry[1])]; })
+          ];
+          fields.forEach(function (field) {
+            const term = document.createElement("dt");
+            term.textContent = field[0];
+            const value = document.createElement("dd");
+            value.textContent = field[1];
+            dl.append(term, value);
+          });
+          document.getElementById("image-scan-button").addEventListener("click", function () {
+            document.getElementById("image-file").click();
+          });
+          document.getElementById("image-file").addEventListener("change", async function (event) {
+            const file = event.target.files && event.target.files[0];
+            event.target.value = "";
+            if (!file) return;
+            const generation = ++scanGeneration;
+            stopNativeStream();
+            if (scannerEngine) {
+              try { await scannerEngine.stop(); } catch (error) { /* Stopping an inactive fallback is harmless. */ }
+              scannerEngine.clear();
+              scannerEngine = null;
+            }
+            try {
+              await loadHtml5Qrcode();
+              scannerEngine = new Html5Qrcode("html5-scanner", { verbose: false });
+              const decoded = await scannerEngine.scanFile(file, true);
+              if (generation === scanGeneration) await acceptCode(decoded, "Image");
+            } catch (error) {
+              if (generation === scanGeneration) showError(error);
+            } finally {
+              if (scannerEngine) {
+                try { scannerEngine.clear(); } catch (error) { showError(error); }
+                scannerEngine = null;
+              }
+              if (optionsOpen) startScanner(selectedDeviceId());
+            }
+          });
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "small-button delete-button";
+          remove.textContent = "Delete";
+          remove.addEventListener("click", function () {
+            scans.splice(index, 1);
+            persistScans();
+            renderScans();
+          });
+          details.append(dl, remove);
+          summary.addEventListener("click", function () {
+            const expanded = !item.classList.contains("expanded");
+            item.classList.toggle("expanded", expanded);
+            summary.setAttribute("aria-expanded", String(expanded));
+            details.hidden = !expanded;
+          });
+          item.append(summary, details);
+          root.append(item);
+        });
+      }
+
+      async function lookupProduct(code) {
+        if (/^(?:\d{9}[\dXx]|97[89]\d{10})$/.test(code)) {
+          const bookResponse = await fetch("https://openlibrary.org/api/books?bibkeys=ISBN:" +
+            encodeURIComponent(code) + "&format=json&jscmd=data", { headers: { Accept: "application/json" } });
+          if (!bookResponse.ok) throw new Error("Open Library returned HTTP " + bookResponse.status);
+          const books = await bookResponse.json();
+          const book = books["ISBN:" + code];
+          if (book) {
+            return {
+              name: book.title || code,
+              details: {
+                Authors: (book.authors || []).map(function (author) { return author.name; }).join(", "),
+                Publishers: (book.publishers || []).map(function (publisher) { return publisher.name; }).join(", "),
+                "Publish date": book.publish_date,
+                Subjects: (book.subjects || []).slice(0, 12).map(function (subject) { return subject.name; }).join(", "),
+                Source: "Open Library"
+              }
+            };
+          }
+        }
+        const endpoint = "https://world.openfoodfacts.org/api/v2/product/" + encodeURIComponent(code) +
+          ".json?fields=product_name,product_name_en,brands,quantity,categories,ingredients_text,image_url,nutrition_grade_fr";
+        const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+        if (!response.ok) throw new Error("Open Food Facts returned HTTP " + response.status);
+        const payload = await response.json();
+        if (payload.status !== 1 || !payload.product) {
+          return { name: code, details: { "Lookup": "No product found in Open Food Facts" } };
+        }
+        const product = payload.product;
+        const details = {
+          Brand: product.brands,
+          Quantity: product.quantity,
+          Categories: product.categories,
+          Ingredients: product.ingredients_text,
+          "Nutrition grade": product.nutrition_grade_fr,
+          Image: product.image_url
+        };
+        return {
+          name: product.product_name || product.product_name_en || product.brands || code,
+          details: details
+        };
+      }
+
+      async function acceptCode(rawCode, source) {
+        const code = String(rawCode || "").trim();
+        if (!code) return;
+        const now = Date.now();
+        if (code === lastCode && now - lastCodeAt < 2500) return;
+        lastCode = code;
+        lastCodeAt = now;
+        status.textContent = code;
+        const cachedIndex = scans.findIndex(function (scan) { return scan.code === code; });
+        if (cachedIndex >= 0 && !scans[cachedIndex].lookupError) {
+          const cached = scans.splice(cachedIndex, 1)[0];
+          cached.source = source;
+          cached.scannedAt = new Date().toISOString();
+          scans.unshift(cached);
+          persistScans();
+          renderScans();
+          status.textContent = code + " · " + cached.name;
+          return;
+        }
+        try {
+          const result = await lookupProduct(code);
+          const entry = {
+            code: code,
+            name: result.name,
+            details: result.details,
+            source: source,
+            scannedAt: new Date().toISOString()
+          };
+          const existing = scans.findIndex(function (scan) { return scan.code === code; });
+          if (existing >= 0) scans.splice(existing, 1);
+          scans.unshift(entry);
+          persistScans();
+          renderScans();
+          status.textContent = code + " · " + result.name;
+        } catch (error) {
+          showError(error);
+          const entry = { code: code, name: code, details: { Lookup: error.message }, lookupError: true, source: source, scannedAt: new Date().toISOString() };
+          scans.unshift(entry);
+          persistScans();
+          renderScans();
+        }
+      }
+
+      function stopNativeStream() {
+        nativeLoop = false;
+        if (stream) {
+          stream.getTracks().forEach(function (track) { track.stop(); });
+          stream = null;
+        }
+        video.srcObject = null;
+        torchOn = false;
+        torchButton.textContent = "⚡";
+        torchButton.hidden = true;
+      }
+
+      async function loadHtml5Qrcode() {
+        if (window.Html5Qrcode) return;
+        await new Promise(function (resolve, reject) {
+          const existing = document.querySelector('script[data-html5-qrcode]');
+          if (existing) {
+            existing.addEventListener("load", resolve, { once: true });
+            existing.addEventListener("error", function () { reject(new Error("Could not load html5-qrcode")); }, { once: true });
+            return;
+          }
+          const script = document.createElement("script");
+          script.src = "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js";
+          script.async = true;
+          script.dataset.html5Qrcode = "true";
+          script.onload = resolve;
+          script.onerror = function () { reject(new Error("Could not load html5-qrcode")); };
+          document.head.append(script);
+        });
+      }
+
+      async function listCameras() {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cameras = devices.filter(function (device) { return device.kind === "videoinput"; });
+        cameraSelect.replaceChildren();
+        cameras.forEach(function (camera, index) {
+          const option = document.createElement("option");
+          option.value = camera.deviceId;
+          option.textContent = camera.label || "Camera " + (index + 1);
+          cameraSelect.append(option);
+        });
+        cameraSelect.hidden = cameras.length < 2;
+        if (settings.cameraId && cameras.some(function (camera) { return camera.deviceId === settings.cameraId; })) {
+          cameraSelect.value = settings.cameraId;
+        } else if (stream && stream.getVideoTracks().length) {
+          const activeId = stream.getVideoTracks()[0].getSettings().deviceId;
+          if (activeId) cameraSelect.value = activeId;
+        }
+        controls.hidden = !optionsOpen;
+        torchButton.hidden = !supportsTorch();
+        return cameras;
+      }
+
+      async function startScanner(deviceId) {
+        const generation = ++scanGeneration;
+        status.textContent = "";
+        finder.classList.remove("is-off");
+        stopNativeStream();
+        if (scannerEngine) {
+          try { await scannerEngine.stop(); } catch (error) { /* Stopping an inactive fallback is harmless. */ }
+          scannerEngine.clear();
+          scannerEngine = null;
+        }
+        try {
+          const constraints = { video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } }, audio: false };
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          if (generation !== scanGeneration) { stopNativeStream(); return; }
+          video.srcObject = stream;
+          await video.play();
+          await listCameras();
+          if (window.BarcodeDetector) {
+            const detector = new BarcodeDetector();
+            nativeLoop = true;
+            torchButton.hidden = !supportsTorch();
+            scanNativeFrames(detector, generation);
+          } else {
+            await fallbackLiveScan(generation, deviceId || selectedDeviceId());
+          }
+        } catch (error) {
+          stopNativeStream();
+          if (generation === scanGeneration) showError(error);
+        }
+      }
+
+      function supportsTorch() {
+        let capabilities = {};
+        if (stream && stream.getVideoTracks().length) {
+          const track = stream.getVideoTracks()[0];
+          capabilities = track.getCapabilities ? track.getCapabilities() : {};
+        } else if (scannerEngine && typeof scannerEngine.getRunningTrackCapabilities === "function") {
+          capabilities = scannerEngine.getRunningTrackCapabilities() || {};
+        }
+        return Boolean(capabilities && capabilities.torch);
+      }
+
+      async function scanNativeFrames(detector, generation) {
+        if (!nativeLoop || generation !== scanGeneration || !stream) return;
+        try {
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            const results = await detector.detect(video);
+            if (results.length) acceptCode(results[0].rawValue, "Camera");
+          }
+        } catch (error) {
+          stopNativeStream();
+          showError(error);
+          return;
+        }
+        if (nativeLoop && generation === scanGeneration) requestAnimationFrame(function () { scanNativeFrames(detector, generation); });
+      }
+
+      function selectedDeviceId() {
+        return cameraSelect.value || undefined;
+      }
+
+      async function fallbackLiveScan(generation, deviceId) {
+        stopNativeStream();
+        await loadHtml5Qrcode();
+        if (generation !== scanGeneration) return;
+        scannerEngine = new Html5Qrcode("html5-scanner", { verbose: false });
+        const config = { fps: 10, qrbox: function (width, height) {
+          const side = Math.floor(Math.min(width, height) * 0.72);
+          return { width: side, height: side };
+        } };
+        await scannerEngine.start(
+          deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "environment" },
+          config,
+          function (decodedText) { acceptCode(decodedText, "Camera"); },
+          function () {}
+        );
+        controls.hidden = false;
+      }
+
+      async function toggleOptions() {
+        optionsOpen = !optionsOpen;
+        document.getElementById("scanner-options").setAttribute("aria-expanded", String(optionsOpen));
+        if (optionsOpen) {
+          try {
+            if (!stream && !scannerEngine) {
+              await startScanner();
+            } else {
+              await listCameras();
+              torchButton.hidden = !supportsTorch();
+            }
+          } catch (error) {
+            showError(error);
+          }
+        } else {
+          controls.hidden = true;
+        }
+      }
+
+      document.getElementById("scanner-options").addEventListener("click", toggleOptions);
+      document.getElementById("hide-scanner").addEventListener("click", function () {
+        settings.hidden = true;
+        applySettings();
+        persistSettings();
+      });
+
+      cameraSelect.addEventListener("change", function () {
+        settings.cameraId = cameraSelect.value;
+        persistSettings();
+        startScanner(cameraSelect.value);
+      });
+
+      torchButton.addEventListener("click", async function () {
+        try {
+          const track = stream && stream.getVideoTracks()[0];
+          if (!supportsTorch()) return;
+          torchOn = !torchOn;
+          if (track) {
+            await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+          } else if (scannerEngine && typeof scannerEngine.applyVideoConstraints === "function") {
+            await scannerEngine.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+          }
+          torchButton.setAttribute("aria-pressed", String(torchOn));
+          torchButton.textContent = torchOn ? "⚡✓" : "⚡";
+        } catch (error) {
+          torchOn = false;
+          showError(error);
+        }
+      });
+
+      const handle = document.getElementById("resize-handle");
+      const guide = document.getElementById("resize-guide");
+      let resizeStart = null;
+      handle.addEventListener("pointerdown", function (event) {
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        const rect = scanner.getBoundingClientRect();
+        resizeStart = { x: event.clientX, y: event.clientY, width: rect.width, height: rect.height, pointerId: event.pointerId };
+      });
+      handle.addEventListener("pointermove", function (event) {
+        if (!resizeStart) return;
+        const dx = resizeStart.x - event.clientX;
+        const dy = event.clientY - resizeStart.y;
+        settings.width = clamp(resizeStart.width + dx, 260, maxScannerWidth());
+        settings.height = clamp(resizeStart.height + dy, 210, Math.min(window.innerHeight * .75, 760));
+        applySettings();
+        if (event.pointerType === "touch") {
+          const nearCorner = event.clientX > window.innerWidth - 46 && event.clientY < 46;
+          guide.classList.toggle("active", nearCorner);
+        }
+      });
+      handle.addEventListener("pointerup", function (event) {
+        if (!resizeStart) return;
+        const hide = event.pointerType === "touch" && event.clientX > window.innerWidth - 46 && event.clientY < 46;
+        resizeStart = null;
+        guide.classList.remove("active");
+        if (hide) settings.hidden = true;
+        applySettings();
+        persistSettings();
+      });
+      handle.addEventListener("pointercancel", function () {
+        resizeStart = null;
+        guide.classList.remove("active");
+      });
+      const resizeObserver = new ResizeObserver(function () {
+        if (scanner.hidden) return;
+        const rect = scanner.getBoundingClientRect();
+        if (rect.width >= 260 && rect.height >= 210) {
+          settings.width = Math.round(rect.width);
+          settings.height = Math.round(rect.height);
+          document.documentElement.style.setProperty("--scanner-width", settings.width + "px");
+          document.documentElement.style.setProperty("--scanner-height", settings.height + "px");
+          persistSettings();
+        }
+      });
+      resizeObserver.observe(scanner);
+
+      document.getElementById("list-menu-button").addEventListener("click", function () {
+        const opening = menu.hidden;
+        menu.hidden = !opening;
+        this.setAttribute("aria-expanded", String(opening));
+      });
+      document.getElementById("export-json").addEventListener("click", function () {
+        download("scantastic-scans.json", JSON.stringify(scans, null, 2), "application/json");
+        menu.hidden = true;
+      });
+      document.getElementById("export-csv").addEventListener("click", function () {
+        const keys = Array.from(new Set(scans.flatMap(function (scan) { return Object.keys(scan.details || {}); })));
+        const rows = [["code", "name", "source", "scannedAt"].concat(keys)];
+        scans.forEach(function (scan) {
+          rows.push([scan.code, scan.name, scan.source || "", scan.scannedAt].concat(keys.map(function (key) { return scan.details && scan.details[key] || ""; })));
+        });
+        download("scantastic-scans.csv", rows.map(function (row) { return row.map(csvCell).join(","); }).join("\r\n"), "text/csv;charset=utf-8");
+        menu.hidden = true;
+      });
+      document.getElementById("import-button").addEventListener("click", function () {
+        menu.hidden = true;
+        fileInput.click();
+      });
+      fileInput.addEventListener("change", async function () {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const imported = file.name.toLowerCase().endsWith(".csv") ? parseCsv(text) : JSON.parse(text);
+          if (!Array.isArray(imported)) throw new TypeError("Import must contain a list of scans");
+          const valid = imported.map(normalizeImportedScan).filter(Boolean);
+          const byCode = new Map(scans.map(function (scan) { return [scan.code, scan]; }));
+          valid.forEach(function (scan) { byCode.set(scan.code, scan); });
+          scans = Array.from(byCode.values()).sort(function (a, b) { return b.scannedAt.localeCompare(a.scannedAt); });
+          persistScans();
+          renderScans();
+        } catch (error) {
+          showError(error);
+        } finally {
+          fileInput.value = "";
+        }
+      });
+
+      function normalizeImportedScan(value) {
+        if (!value || typeof value.code !== "string" || !value.code.trim()) return null;
+        if (typeof value.name === "string") {
+          return {
+            code: value.code.trim(),
+            name: value.name,
+            details: value.details && typeof value.details === "object" ? value.details : {},
+            source: value.source || "Import",
+            scannedAt: value.scannedAt && !Number.isNaN(Date.parse(value.scannedAt)) ? value.scannedAt : new Date().toISOString(),
+            lookupError: value.lookupError === true
+          };
+        }
+        return {
+          code: value.code.trim(),
+          name: typeof value.product_name === "string" && value.product_name ? value.product_name : value.code.trim(),
+          details: Object.keys(value).reduce(function (result, key) {
+            if (!["code", "name", "source", "scannedAt"].includes(key)) result[key] = value[key];
+            return result;
+          }, {}),
+          source: "Import",
+          scannedAt: new Date().toISOString()
+        };
+      }
+
+      function csvCell(value) {
+        const text = value === null || value === undefined ? "" : String(value);
+        return '"' + text.replace(/"/g, '""') + '"';
+      }
+
+      function parseCsv(text) {
+        const rows = [];
+        let row = [];
+        let cell = "";
+        let quoted = false;
+        for (let i = 0; i < text.length; i++) {
+          const char = text[i];
+          if (quoted && char === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+          else if (char === '"') quoted = !quoted;
+          else if (!quoted && char === ",") { row.push(cell); cell = ""; }
+          else if (!quoted && (char === "\n" || char === "\r")) {
+            if (char === "\r" && text[i + 1] === "\n") i++;
+            row.push(cell); rows.push(row); row = []; cell = "";
+          } else cell += char;
+        }
+        if (cell || row.length) { row.push(cell); rows.push(row); }
+        const headers = rows.shift() || [];
+        return rows.filter(function (line) { return line.some(Boolean); }).map(function (line) {
+          const item = {};
+          headers.forEach(function (header, index) { item[header] = line[index] || ""; });
+          item.details = headers.reduce(function (details, header, index) {
+            if (!["code", "name", "source", "scannedAt"].includes(header)) details[header] = line[index] || "";
+            return details;
+          }, {});
+          return item;
+        });
+      }
+
+      function download(filename, content, type) {
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(new Blob([content], { type: type }));
+        link.href = url;
+        link.download = filename;
+        link.click();
+        URL.revokeObjectURL(url);
+      }
+
+      document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") {
+          menu.hidden = true;
+          optionsOpen = false;
+          controls.hidden = true;
+          document.getElementById("scanner-options").setAttribute("aria-expanded", "false");
+        }
+      });
+
+      restoreButton.addEventListener("click", function () {
+        settings.hidden = false;
+        applySettings();
+        persistSettings();
+      });
+
+      window.addEventListener("beforeunload", function () {
+        stopNativeStream();
+        if (scannerEngine) scannerEngine.stop().catch(function () {});
+      });
+    }());
+  </script>
+</body>
+</html>
