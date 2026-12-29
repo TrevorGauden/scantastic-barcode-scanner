@@ -779,16 +779,6 @@
           const constraints = { video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } }, audio: false };
           stream = await navigator.mediaDevices.getUserMedia(constraints);
           if (generation !== scanGeneration) { stopNativeStream(); return; }
-          const track = stream.getVideoTracks()[0];
-          if (track && track.getCapabilities) {
-            try {
-              await enableContinuousFocus(track.getCapabilities(), function (videoConstraints) {
-                return track.applyConstraints(videoConstraints);
-              });
-            } catch (error) {
-              showError(error);
-            }
-          }
           video.srcObject = stream;
           await video.play();
           await listCameras();
@@ -818,16 +808,6 @@
           capabilities = scannerEngine.getRunningTrackCapabilities() || {};
         }
         return Boolean(capabilities && capabilities.torch);
-      }
-
-      async function enableContinuousFocus(capabilities, applyConstraints) {
-        if (!capabilities || !Array.isArray(capabilities.focusMode) ||
-            capabilities.focusMode.indexOf("continuous") < 0) return;
-        try {
-          await applyConstraints({ advanced: [{ focusMode: "continuous" }] });
-        } catch (error) {
-          showError(error);
-        }
       }
 
       function getScanFrame() {
@@ -896,13 +876,6 @@
           if (scannerEngine === engine) scannerEngine = null;
           fallbackCameraActive = false;
           return;
-        }
-        try {
-          await enableContinuousFocus(engine.getRunningTrackCapabilities(), function (videoConstraints) {
-            return engine.applyVideoConstraints(videoConstraints);
-          });
-        } catch (error) {
-          showError(error);
         }
         fallbackCameraActive = true;
         controls.hidden = !optionsOpen;
