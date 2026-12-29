@@ -110,11 +110,10 @@
       background:
         linear-gradient(135deg, color-mix(in srgb, CanvasText 3%, Canvas), color-mix(in srgb, CanvasText 9%, Canvas));
     }
-    .viewfinder video { display: none !important; }
-
     .viewfinder::before {
       content: "";
       position: absolute;
+      z-index: 1;
       inset: 14%;
       border: 2px solid color-mix(in srgb, var(--accent) 90%, white);
       border-radius: 15px;
@@ -125,6 +124,7 @@
     .viewfinder::after {
       content: "";
       position: absolute;
+      z-index: 2;
       width: 72%;
       height: 2px;
       top: 50%;
@@ -136,6 +136,7 @@
 
     @keyframes sweep { from { transform: translateY(-45px); } to { transform: translateY(45px); } }
     .viewfinder.is-off::before, .viewfinder.is-off::after { display: none; }
+    .viewfinder.is-off .camera-video, .viewfinder.is-off .html5-scanner { visibility: hidden; }
     .viewfinder-status {
       z-index: 1;
       max-width: 86%;
@@ -149,17 +150,33 @@
       text-align: center;
     }
 
-    .camera-video { display: none; }
+    .camera-video {
+      position: absolute;
+      z-index: 0;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #111;
+    }
     .html5-scanner {
       position: absolute;
+      z-index: 0;
       inset: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      opacity: 0;
       pointer-events: none;
     }
-    .html5-scanner video, .html5-scanner canvas { display: none !important; }
+    .html5-scanner video {
+      position: absolute !important;
+      inset: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      display: block !important;
+      object-fit: cover !important;
+    }
+    .html5-scanner canvas { display: none !important; }
     .resize-handle {
       position: absolute;
       z-index: 4;
@@ -343,6 +360,7 @@
       let settings = loadSettings();
       let stream = null;
       let scannerEngine = null;
+      let scannerStartPromise = null;
       let scanGeneration = 0;
       let nativeLoop = false;
       let torchOn = false;
@@ -418,7 +436,6 @@
         const name = error && typeof error.name === "string" ? error.name : "Error";
         const message = error && typeof error.message === "string" ? error.message : String(error);
         status.textContent = name + ": " + message;
-        finder.classList.add("is-off");
       }
 
       function renderScans() {
@@ -615,6 +632,25 @@
         torchButton.hidden = true;
       }
 
+      async function hideScanner() {
+        settings.hidden = true;
+        scanGeneration++;
+        stopNativeStream();
+        if (scannerEngine) {
+          const engine = scannerEngine;
+          scannerEngine = null;
+          try {
+            await engine.stop();
+          } catch (error) {
+            showError(error);
+          }
+          engine.clear();
+        }
+        finder.classList.add("is-off");
+        applySettings();
+        persistSettings();
+      }
+
       async function loadHtml5Qrcode() {
         if (window.Html5Qrcode) return;
         await new Promise(function (resolve, reject) {
@@ -657,6 +693,18 @@
       }
 
       async function startScanner(deviceId) {
+        if (scannerStartPromise) return scannerStartPromise;
+        scannerStartPromise = (async function () {
+          try {
+            await startScannerNow(deviceId);
+          } finally {
+            scannerStartPromise = null;
+          }
+        }());
+        return scannerStartPromise;
+      }
+
+      async function startScannerNow(deviceId) {
         const generation = ++scanGeneration;
         status.textContent = "";
         finder.classList.remove("is-off");
@@ -683,7 +731,10 @@
           }
         } catch (error) {
           stopNativeStream();
-          if (generation === scanGeneration) showError(error);
+          if (generation === scanGeneration) {
+            finder.classList.add("is-off");
+            showError(error);
+          }
         }
       }
 
@@ -707,6 +758,7 @@
           }
         } catch (error) {
           stopNativeStream();
+          finder.classList.add("is-off");
           showError(error);
           return;
         }
@@ -721,18 +773,25 @@
         stopNativeStream();
         await loadHtml5Qrcode();
         if (generation !== scanGeneration) return;
-        scannerEngine = new Html5Qrcode("html5-scanner", { verbose: false });
+        const engine = new Html5Qrcode("html5-scanner", { verbose: false });
+        scannerEngine = engine;
         const config = { fps: 10, qrbox: function (width, height) {
           const side = Math.floor(Math.min(width, height) * 0.72);
           return { width: side, height: side };
         } };
-        await scannerEngine.start(
+        await engine.start(
           deviceId ? { deviceId: { exact: deviceId } } : { facingMode: "environment" },
           config,
           function (decodedText) { acceptCode(decodedText, "Camera"); },
           function () {}
         );
-        controls.hidden = false;
+        if (generation !== scanGeneration) {
+          await engine.stop();
+          engine.clear();
+          if (scannerEngine === engine) scannerEngine = null;
+          return;
+        }
+        controls.hidden = !optionsOpen;
       }
 
       async function toggleOptions() {
@@ -756,9 +815,7 @@
 
       document.getElementById("scanner-options").addEventListener("click", toggleOptions);
       document.getElementById("hide-scanner").addEventListener("click", function () {
-        settings.hidden = true;
-        applySettings();
-        persistSettings();
+        hideScanner();
       });
 
       cameraSelect.addEventListener("change", function () {
@@ -812,9 +869,12 @@
         const hide = event.pointerType === "touch" && event.clientX > window.innerWidth - 46 && event.clientY < 46;
         resizeStart = null;
         guide.classList.remove("active");
-        if (hide) settings.hidden = true;
-        applySettings();
-        persistSettings();
+        if (hide) {
+          hideScanner();
+        } else {
+          applySettings();
+          persistSettings();
+        }
       });
       handle.addEventListener("pointercancel", function () {
         resizeStart = null;
@@ -950,16 +1010,20 @@
         }
       });
 
-      restoreButton.addEventListener("click", function () {
+      restoreButton.addEventListener("click", async function () {
         settings.hidden = false;
         applySettings();
         persistSettings();
+        if (scannerStartPromise) await scannerStartPromise;
+        if (!stream && !scannerEngine) await startScanner(settings.cameraId || undefined);
       });
 
       window.addEventListener("beforeunload", function () {
         stopNativeStream();
         if (scannerEngine) scannerEngine.stop().catch(function () {});
       });
+
+      if (!settings.hidden) startScanner(settings.cameraId || undefined);
     }());
   </script>
 </body>
