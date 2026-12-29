@@ -55,8 +55,8 @@
       justify-self: end;
       width: min(100%, var(--scanner-width));
       height: var(--scanner-height);
-      min-width: 260px;
-      min-height: 210px;
+      min-width: 200px;
+      min-height: 160px;
       max-width: min(760px, calc(100vw - 24px));
       max-height: min(75vh, 760px);
       overflow: hidden;
@@ -148,13 +148,12 @@
       pointer-events: none;
     }
     .scan-area-resize {
-      content: "";
       position: absolute;
       z-index: 3;
       right: -2px;
       bottom: -2px;
-      width: 32px;
-      height: 32px;
+      width: 44px;
+      height: 44px;
       touch-action: none;
       cursor: nwse-resize;
       pointer-events: auto;
@@ -164,8 +163,8 @@
       position: absolute;
       right: 7px;
       bottom: 7px;
-      width: 12px;
-      height: 12px;
+      width: 16px;
+      height: 16px;
       border-right: 2px solid white;
       border-bottom: 2px solid white;
     }
@@ -211,14 +210,15 @@
       display: block !important;
       object-fit: cover !important;
     }
+    .html5-scanner #qr-shaded-region { display: none !important; }
     .html5-scanner canvas { display: none !important; }
     .resize-handle {
       position: absolute;
       z-index: 4;
       left: 0;
       bottom: 0;
-      width: 32px;
-      height: 32px;
+      width: 48px;
+      height: 48px;
       touch-action: none;
       cursor: nesw-resize;
     }
@@ -228,8 +228,8 @@
       position: absolute;
       left: 7px;
       bottom: 7px;
-      width: 12px;
-      height: 12px;
+      width: 16px;
+      height: 16px;
       border-left: 2px solid var(--muted);
       border-bottom: 2px solid var(--muted);
     }
@@ -422,17 +422,31 @@
       function loadSettings() {
         try {
           const value = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+          const portraitPhone = isPortraitPhone();
+          const currentLayout = Number(value.layoutVersion) >= 2;
+          const preferredWidth = portraitPhone && !currentLayout
+            ? maxScannerWidth()
+            : Number(value.width) || 320;
           return {
             hidden: value.hidden === true,
-            width: clamp(Number(value.width) || 320, 260, maxScannerWidth()),
-            height: clamp(Number(value.height) || 270, 210, Math.min(window.innerHeight * .75, 760)),
+            width: clamp(preferredWidth, 200, maxScannerWidth()),
+            height: clamp(Number(value.height) || 270, 160, Math.min(window.innerHeight * .75, 760)),
             cameraId: typeof value.cameraId === "string" ? value.cameraId : "",
             scanWidth: clamp(Number(value.scanWidth) || 72, 30, 92),
-            scanHeight: clamp(Number(value.scanHeight) || 58, 30, 92)
+            scanHeight: clamp(Number(value.scanHeight) || 58, 30, 92),
+            layoutVersion: 2
           };
         } catch (error) {
           console.error("Could not read scanner settings:", error);
-          return { hidden: false, width: 320, height: 270, cameraId: "", scanWidth: 72, scanHeight: 58 };
+          return {
+            hidden: false,
+            width: isPortraitPhone() ? maxScannerWidth() : 320,
+            height: 270,
+            cameraId: "",
+            scanWidth: 72,
+            scanHeight: 58,
+            layoutVersion: 2
+          };
         }
       }
 
@@ -467,6 +481,10 @@
 
       function maxScannerWidth() {
         return Math.min(760, window.innerWidth - (window.innerWidth <= 720 ? 24 : 60));
+      }
+
+      function isPortraitPhone() {
+        return window.innerWidth <= 720 && window.innerHeight > window.innerWidth;
       }
 
       function isScan(value) {
@@ -628,7 +646,6 @@
         if (code === lastCode && now - lastCodeAt < 2500) return;
         lastCode = code;
         lastCodeAt = now;
-        status.textContent = code;
         const cachedIndex = scans.findIndex(function (scan) { return scan.code === code; });
         if (cachedIndex >= 0 && !scans[cachedIndex].lookupError) {
           const cached = scans.splice(cachedIndex, 1)[0];
@@ -637,7 +654,6 @@
           scans.unshift(cached);
           persistScans();
           renderScans();
-          status.textContent = code + " · " + cached.name;
           return;
         }
         try {
@@ -654,7 +670,6 @@
           scans.unshift(entry);
           persistScans();
           renderScans();
-          status.textContent = code + " · " + result.name;
         } catch (error) {
           showError(error);
           const entry = { code: code, name: code, details: { Lookup: error.message }, lookupError: true, source: source, scannedAt: new Date().toISOString() };
@@ -764,6 +779,16 @@
           const constraints = { video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } }, audio: false };
           stream = await navigator.mediaDevices.getUserMedia(constraints);
           if (generation !== scanGeneration) { stopNativeStream(); return; }
+          const track = stream.getVideoTracks()[0];
+          if (track && track.getCapabilities) {
+            try {
+              await enableContinuousFocus(track.getCapabilities(), function (videoConstraints) {
+                return track.applyConstraints(videoConstraints);
+              });
+            } catch (error) {
+              showError(error);
+            }
+          }
           video.srcObject = stream;
           await video.play();
           await listCameras();
@@ -793,6 +818,16 @@
           capabilities = scannerEngine.getRunningTrackCapabilities() || {};
         }
         return Boolean(capabilities && capabilities.torch);
+      }
+
+      async function enableContinuousFocus(capabilities, applyConstraints) {
+        if (!capabilities || !Array.isArray(capabilities.focusMode) ||
+            capabilities.focusMode.indexOf("continuous") < 0) return;
+        try {
+          await applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+        } catch (error) {
+          showError(error);
+        }
       }
 
       function getScanFrame() {
@@ -862,6 +897,13 @@
           fallbackCameraActive = false;
           return;
         }
+        try {
+          await enableContinuousFocus(engine.getRunningTrackCapabilities(), function (videoConstraints) {
+            return engine.applyVideoConstraints(videoConstraints);
+          });
+        } catch (error) {
+          showError(error);
+        }
         fallbackCameraActive = true;
         controls.hidden = !optionsOpen;
       }
@@ -928,8 +970,8 @@
         if (!resizeStart) return;
         const dx = resizeStart.x - event.clientX;
         const dy = event.clientY - resizeStart.y;
-        settings.width = clamp(resizeStart.width + dx, 260, maxScannerWidth());
-        settings.height = clamp(resizeStart.height + dy, 210, Math.min(window.innerHeight * .75, 760));
+        settings.width = clamp(resizeStart.width + dx, 200, maxScannerWidth());
+        settings.height = clamp(resizeStart.height + dy, 160, Math.min(window.innerHeight * .75, 760));
         applySettings();
         if (event.pointerType === "touch") {
           const nearCorner = event.clientX > window.innerWidth - 46 && event.clientY < 46;
@@ -988,7 +1030,7 @@
       const resizeObserver = new ResizeObserver(function () {
         if (scanner.hidden) return;
         const rect = scanner.getBoundingClientRect();
-        if (rect.width >= 260 && rect.height >= 210) {
+        if (rect.width >= 200 && rect.height >= 160) {
           settings.width = Math.round(rect.width);
           settings.height = Math.round(rect.height);
           document.documentElement.style.setProperty("--scanner-width", settings.width + "px");
