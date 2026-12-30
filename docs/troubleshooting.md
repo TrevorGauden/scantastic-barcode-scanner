@@ -10,22 +10,22 @@
 
 ## Autofocus and scan area
 
-Focus is not manually constrained: the browser and camera choose their defaults. The scan-window handle resizes the active decode region; the viewer's resize grip changes the viewer dimensions. These are separate controls.
+Focus is not manually constrained: the browser and camera choose their defaults. The scan-window handle resizes the active decode region; the viewer's resize grip changes the viewer dimensions. These are separate controls and the active resize grip is highlighted.
 
-The viewer has no animated scan line. A touch swipe hides it without resetting its dimensions. Swipes starting on scanner controls or either resize handle are ignored so those controls remain usable.
+The viewer has no animated scan line. A touch swipe hides it without resetting dimensions. Swipes starting on scanner controls or the scan-area resize handle are ignored.
 
 ## Layout
 
-- Portrait: viewer first, scan details below.
-- Landscape at 600 CSS pixels or wider: viewer pinned at the top left, scan details to the right.
-- When the viewer is hidden, its restore icon sits beside the Scans menu button rather than floating over the page.
+- Portrait: viewer first, list below.
+- Landscape: viewer left and list right when there is enough room; otherwise, the list stacks below the viewer.
+- When the viewer is hidden, its restore icon sits beside the list controls.
 
 ## Missing product information
 
-Expand the scan to inspect each lookup source and its status. A not-found result is cached with the product; a later scan of the same barcode adds another scan event without repeating successful or not-found lookups. Network errors are recorded under the affected source and may be retried on a later scan.
+Expand a scan or product to inspect lookup sources and statuses. Only check-digit-valid GTIN-8/12/13/14 values are sent to public lookups. A not-found result is cached with the product; a later scan adds another event without repeating successful or not-found lookups. Network errors are recorded under the affected source and may be retried on a later scan.
 
-Product edits affect the shared product record, so the updated brand, variety, size, and display name are shown by every scan with that barcode.
+Product edits affect the shared product record, so updated brand, variety, size, and display name are shown across scans with that GTIN.
 
 ## Lost or moved data
 
-The app stores records in browser local storage, scoped to the current browser and site origin. Use the Scans menu to export JSON or CSV before clearing browser data or moving to another device. Import merges records by their IDs.
+Records are stored in browser local storage, scoped to the current browser and site origin. Use the list menu to export JSON before clearing browser data or moving to another device. Import merges records by their IDs.

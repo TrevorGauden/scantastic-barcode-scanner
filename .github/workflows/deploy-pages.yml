@@ -27,6 +27,7 @@ jobs:
         run: |
           mkdir _site
           cp index.html _site/index.html
+          cp -R js _site/js
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
