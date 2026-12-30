@@ -39,8 +39,8 @@
     .layout {
       min-height: 100vh;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) var(--scanner-width);
-      grid-template-areas: "list scanner";
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "scanner" "list";
       gap: 20px;
       padding: 20px;
       align-content: start;
@@ -50,9 +50,8 @@
     .scan-list { grid-area: list; min-width: 0; }
     .scanner {
       grid-area: scanner;
-      position: sticky;
-      top: 20px;
-      justify-self: end;
+      position: relative;
+      justify-self: start;
       width: min(100%, var(--scanner-width));
       height: var(--scanner-height);
       min-width: 200px;
@@ -228,16 +227,6 @@
       border-bottom: 2px solid var(--muted);
     }
 
-    .restore-scanner {
-      position: fixed;
-      z-index: 8;
-      right: 16px;
-      top: 16px;
-    }
-    @media (max-width: 720px) {
-      .restore-scanner { top: auto; right: 12px; bottom: 12px; }
-    }
-
     .list-head {
       display: flex;
       align-items: center;
@@ -248,7 +237,7 @@
     }
 
     .scan-list h1 { margin: 0; font-size: 1.35rem; font-weight: 650; }
-    .list-actions { position: relative; }
+    .list-actions { position: relative; display: flex; align-items: center; gap: 7px; }
     .menu-panel {
       position: absolute;
       z-index: 5;
@@ -321,18 +310,30 @@
 
     @media (max-width: 720px) {
       .layout {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-areas: "scanner" "list";
         gap: 16px;
         padding: 12px;
       }
       .scanner {
-        position: relative;
-        top: auto;
-        justify-self: end;
         width: min(var(--scanner-width), calc(100vw - 24px));
       }
       .scan-list h1 { font-size: 1.2rem; }
+    }
+    @media (orientation: landscape) and (min-width: 600px) {
+      .layout {
+        grid-template-columns: minmax(200px, min(var(--scanner-width), 45vw)) minmax(0, 1fr);
+        grid-template-areas: "scanner list";
+        gap: 20px;
+        padding: 20px;
+      }
+      .scanner {
+        position: sticky;
+        top: 20px;
+        width: 100%;
+      }
+      .layout.scanner-hidden {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "list";
+      }
     }
   </style>
 </head>
@@ -342,6 +343,9 @@
       <header class="list-head">
         <h1 id="list-title">Scans</h1>
         <div class="list-actions">
+          <button class="icon-button restore-scanner" id="restore-scanner" type="button" aria-label="Show scanner" title="Show scanner" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 12h8"/></svg>
+          </button>
           <button class="icon-button" id="list-menu-button" type="button" aria-label="Import or export scans" aria-expanded="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg>
           </button>
@@ -383,9 +387,6 @@
       </div>
     </section>
   </main>
-  <button class="icon-button restore-scanner" id="restore-scanner" type="button" aria-label="Show scanner" title="Show scanner" hidden>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 12h8"/></svg>
-  </button>
 
   <script>
     (function () {
@@ -394,6 +395,7 @@
       const STORAGE_KEY = "scantastic.scans.v1";
       const PRODUCTS_KEY = "scantastic.products.v1";
       const SETTINGS_KEY = "scantastic.settings.v1";
+      const layout = document.querySelector(".layout");
       const scanner = document.getElementById("scanner");
       const restoreButton = document.getElementById("restore-scanner");
       const video = document.getElementById("camera-video");
@@ -505,6 +507,7 @@
 
       function applySettings() {
         scanner.hidden = settings.hidden;
+        layout.classList.toggle("scanner-hidden", settings.hidden);
         restoreButton.hidden = !settings.hidden;
         document.documentElement.style.setProperty("--scanner-width", settings.width + "px");
         document.documentElement.style.setProperty("--scanner-height", settings.height + "px");
