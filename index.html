@@ -141,17 +141,6 @@
       box-shadow: 0 0 0 999px color-mix(in srgb, CanvasText 20%, transparent);
       pointer-events: none;
     }
-    .scan-line {
-      position: absolute;
-      top: 50%;
-      left: 10%;
-      width: 80%;
-      height: 2px;
-      background: color-mix(in srgb, var(--accent) 85%, white);
-      box-shadow: 0 0 8px var(--accent);
-      animation: sweep 2.4s ease-in-out infinite alternate;
-      pointer-events: none;
-    }
     .scan-area-resize {
       position: absolute;
       z-index: 3;
@@ -173,7 +162,6 @@
       border-right: 2px solid white;
       border-bottom: 2px solid white;
     }
-    @keyframes sweep { from { transform: translateY(-45px); } to { transform: translateY(45px); } }
     .viewfinder.is-off .scan-region { display: none; }
     .viewfinder.is-off .camera-video, .viewfinder.is-off .html5-scanner { visibility: hidden; }
     .viewfinder-status {
@@ -240,20 +228,14 @@
       border-bottom: 2px solid var(--muted);
     }
 
-    .resize-guide {
-      position: fixed;
-      z-index: 10;
-      inset: 0;
-      pointer-events: none;
-      display: none;
-      border: 3px dashed var(--accent);
-    }
-    .resize-guide.active { display: block; }
     .restore-scanner {
       position: fixed;
       z-index: 8;
       right: 16px;
       top: 16px;
+    }
+    @media (max-width: 720px) {
+      .restore-scanner { top: auto; right: 12px; bottom: 12px; }
     }
 
     .list-head {
@@ -332,8 +314,6 @@
     .source-item { padding: 9px; border: 1px solid var(--line); border-radius: 8px; }
     .source-item h3 { margin: 0 0 5px; font-size: .9rem; }
     .source-item p { margin: 3px 0; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; white-space: pre-wrap; }
-    .focus-distance { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; font-size: .85rem; }
-    .focus-distance input { flex: 1; min-width: 70px; }
     .delete-button { color: var(--danger); }
     .empty { color: var(--muted); }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -381,7 +361,6 @@
         <video class="camera-video" id="camera-video" playsinline muted></video>
         <div class="html5-scanner" id="html5-scanner" aria-hidden="true"></div>
         <div class="scan-region" id="scan-region" aria-label="Adjustable barcode scan area">
-          <div class="scan-line"></div>
           <div class="scan-area-resize" id="scan-area-resize" aria-label="Resize barcode scan area"></div>
         </div>
         <button class="icon-button options-button" id="scanner-options" type="button" aria-label="Scanner options" aria-expanded="false">
@@ -393,17 +372,9 @@
           <button class="small-button" id="torch-button" type="button" aria-label="Toggle flashlight" title="Flashlight" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l1 4-2 2v10a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2V9L7 7l1-4Z"/><path d="M9 7h6M10 13h4"/></svg>
           </button>
-          <label class="sr-only" for="focus-mode">Focus mode</label>
-          <select class="camera-select" id="focus-mode" aria-label="Focus mode">
-            <option value="auto">Auto focus</option>
-            <option value="manual">Manual focus</option>
-          </select>
-          <label class="focus-distance" id="focus-distance-control" hidden>
-            Focus distance
-            <input id="focus-distance" type="range">
-            <output id="focus-distance-value"></output>
-          </label>
-          <button class="small-button" id="image-scan-button" type="button">File</button>
+          <button class="small-button" id="image-scan-button" type="button" aria-label="Scan from picture file" title="File">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>
+          </button>
           <input id="image-file" type="file" accept="image/*">
           <button class="small-button close-viewer" id="hide-scanner" type="button">Close</button>
         </div>
@@ -412,7 +383,6 @@
       </div>
     </section>
   </main>
-  <div class="resize-guide" id="resize-guide"></div>
   <button class="icon-button restore-scanner" id="restore-scanner" type="button" aria-label="Show scanner" title="Show scanner" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 12h8"/></svg>
   </button>
@@ -434,10 +404,6 @@
       const cameraSelect = document.getElementById("camera-select");
       const controls = document.getElementById("scanner-controls");
       const torchButton = document.getElementById("torch-button");
-      const focusModeSelect = document.getElementById("focus-mode");
-      const focusDistanceControl = document.getElementById("focus-distance-control");
-      const focusDistanceInput = document.getElementById("focus-distance");
-      const focusDistanceValue = document.getElementById("focus-distance-value");
       const menu = document.getElementById("list-menu");
       const fileInput = document.getElementById("import-file");
       let products = loadProducts();
@@ -497,8 +463,6 @@
             cameraId: typeof value.cameraId === "string" ? value.cameraId : "",
             scanWidth: clamp(Number(value.scanWidth) || 72, 30, 92),
             scanHeight: clamp(Number(value.scanHeight) || 58, 30, 92),
-            focusMode: value.focusMode === "manual" ? "manual" : "auto",
-            focusDistance: Number(value.focusDistance) || 0,
             layoutVersion: 2
           };
         } catch (error) {
@@ -510,8 +474,6 @@
             cameraId: "",
             scanWidth: 72,
             scanHeight: 58,
-            focusMode: "auto",
-            focusDistance: 0,
             layoutVersion: 2
           };
         }
@@ -918,6 +880,7 @@
 
       async function hideScanner() {
         settings.hidden = true;
+        closeOptions();
         scanGeneration++;
         stopNativeStream();
         if (scannerEngine) {
@@ -974,7 +937,6 @@
         }
         controls.hidden = !optionsOpen;
         torchButton.hidden = !supportsTorch();
-        updateFocusControls();
         return cameras;
       }
 
@@ -1012,15 +974,6 @@
             const detector = new BarcodeDetector();
             nativeLoop = true;
             torchButton.hidden = !supportsTorch();
-            if (settings.focusMode === "manual" && supportsManualFocus()) {
-              try {
-                await applyFocusPreference();
-              } catch (error) {
-                settings.focusMode = "auto";
-                updateFocusControls();
-                showError(error);
-              }
-            }
             scanNativeFrames(detector, generation);
           } else {
             await fallbackLiveScan(generation, deviceId || selectedDeviceId());
@@ -1043,63 +996,6 @@
           capabilities = scannerEngine.getRunningTrackCapabilities() || {};
         }
         return Boolean(capabilities && capabilities.torch);
-      }
-
-      function getTrackCapabilities() {
-        if (stream && stream.getVideoTracks().length) {
-          const track = stream.getVideoTracks()[0];
-          return track.getCapabilities ? track.getCapabilities() || {} : {};
-        }
-        if (scannerEngine && typeof scannerEngine.getRunningTrackCapabilities === "function") {
-          return scannerEngine.getRunningTrackCapabilities() || {};
-        }
-        return {};
-      }
-
-      function supportsManualFocus() {
-        const modes = getTrackCapabilities().focusMode;
-        return Array.isArray(modes) && modes.includes("manual");
-      }
-
-      function updateFocusControls() {
-        const capabilities = getTrackCapabilities();
-        const manualOption = focusModeSelect.querySelector('option[value="manual"]');
-        const manualSupported = Array.isArray(capabilities.focusMode) && capabilities.focusMode.includes("manual");
-        manualOption.disabled = !manualSupported;
-        focusModeSelect.value = settings.focusMode === "manual" && manualSupported ? "manual" : "auto";
-        const distance = capabilities.focusDistance;
-        const hasDistance = manualSupported && distance && Number.isFinite(distance.min) && Number.isFinite(distance.max);
-        focusDistanceControl.hidden = !hasDistance || settings.focusMode !== "manual";
-        if (hasDistance) {
-          focusDistanceInput.min = String(distance.min);
-          focusDistanceInput.max = String(distance.max);
-          focusDistanceInput.step = String(Number.isFinite(distance.step) && distance.step > 0 ? distance.step : 0.01);
-          settings.focusDistance = clamp(settings.focusDistance || distance.min, distance.min, distance.max);
-          focusDistanceInput.value = String(settings.focusDistance);
-          focusDistanceValue.value = String(settings.focusDistance);
-        }
-      }
-
-      async function applyFocusPreference() {
-        const capabilities = getTrackCapabilities();
-        const modes = Array.isArray(capabilities.focusMode) ? capabilities.focusMode : [];
-        const advanced = {};
-        if (settings.focusMode === "manual") {
-          if (!modes.includes("manual")) throw new Error("Manual focus is not supported by this camera");
-          advanced.focusMode = "manual";
-          if (capabilities.focusDistance) advanced.focusDistance = settings.focusDistance;
-        } else if (modes.includes("continuous")) {
-          advanced.focusMode = "continuous";
-        }
-        if (!Object.keys(advanced).length) return;
-        const constraints = { advanced: [advanced] };
-        const track = stream && stream.getVideoTracks()[0];
-        if (track) await track.applyConstraints(constraints);
-        else if (scannerEngine && typeof scannerEngine.applyVideoConstraints === "function") {
-          await scannerEngine.applyVideoConstraints(constraints);
-        } else {
-          throw new Error("Focus controls are not available");
-        }
       }
 
       function getScanFrame() {
@@ -1171,16 +1067,6 @@
         }
         fallbackCameraActive = true;
         controls.hidden = !optionsOpen;
-        updateFocusControls();
-        if (settings.focusMode === "manual" && supportsManualFocus()) {
-          try {
-            await applyFocusPreference();
-          } catch (error) {
-            settings.focusMode = "auto";
-            updateFocusControls();
-            showError(error);
-          }
-        }
       }
 
       async function toggleOptions() {
@@ -1202,11 +1088,18 @@
         }
       }
 
+      function closeOptions() {
+        optionsOpen = false;
+        controls.hidden = true;
+        document.getElementById("scanner-options").setAttribute("aria-expanded", "false");
+      }
+
       document.getElementById("scanner-options").addEventListener("click", toggleOptions);
       document.getElementById("hide-scanner").addEventListener("click", function () {
         hideScanner();
       });
       document.getElementById("image-scan-button").addEventListener("click", function () {
+        closeOptions();
         document.getElementById("image-file").click();
       });
       document.getElementById("image-file").addEventListener("change", async function (event) {
@@ -1234,42 +1127,15 @@
             scannerEngine = null;
             fallbackCameraActive = false;
           }
-          if (optionsOpen) startScanner(selectedDeviceId());
+          if (!settings.hidden) startScanner(selectedDeviceId());
         }
       });
 
       cameraSelect.addEventListener("change", function () {
         settings.cameraId = cameraSelect.value;
         persistSettings();
+        closeOptions();
         startScanner(cameraSelect.value);
-      });
-
-      focusModeSelect.addEventListener("change", async function () {
-        const previous = settings.focusMode;
-        settings.focusMode = focusModeSelect.value;
-        try {
-          await applyFocusPreference();
-          updateFocusControls();
-          persistSettings();
-        } catch (error) {
-          settings.focusMode = previous;
-          updateFocusControls();
-          showError(error);
-        }
-      });
-
-      focusDistanceInput.addEventListener("input", function () {
-        focusDistanceValue.value = focusDistanceInput.value;
-      });
-
-      focusDistanceInput.addEventListener("change", async function () {
-        settings.focusDistance = Number(focusDistanceInput.value);
-        try {
-          await applyFocusPreference();
-          persistSettings();
-        } catch (error) {
-          showError(error);
-        }
       });
 
       torchButton.addEventListener("click", async function () {
@@ -1283,10 +1149,11 @@
             await scannerEngine.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
           }
           torchButton.setAttribute("aria-pressed", String(torchOn));
-          torchButton.setAttribute("aria-pressed", String(torchOn));
         } catch (error) {
           torchOn = false;
           showError(error);
+        } finally {
+          closeOptions();
         }
       });
 
@@ -1297,15 +1164,53 @@
         if (audioContext.state === "suspended") audioContext.resume().catch(showError);
       }, { once: true });
 
+      let swipeStart = null;
+      scanner.addEventListener("touchstart", function (event) {
+        if (event.touches.length !== 1) {
+          swipeStart = null;
+          return;
+        }
+        const target = event.target;
+        if (target instanceof Element &&
+            target.closest(".scanner-controls, .options-button, .resize-handle, #scan-area-resize")) {
+          swipeStart = null;
+          return;
+        }
+        const touch = event.touches[0];
+        swipeStart = { identifier: touch.identifier, x: touch.clientX, y: touch.clientY };
+      }, { passive: true });
+      scanner.addEventListener("touchmove", function (event) {
+        if (!swipeStart || event.touches.length !== 1) return;
+        const touch = event.touches[0];
+        if (Math.hypot(touch.clientX - swipeStart.x, touch.clientY - swipeStart.y) >= 56) {
+          event.preventDefault();
+        }
+      }, { passive: false });
+      scanner.addEventListener("touchend", function (event) {
+        if (!swipeStart) return;
+        const touch = Array.from(event.changedTouches).find(function (item) {
+          return item.identifier === swipeStart.identifier;
+        });
+        if (!touch) return;
+        const distance = Math.hypot(touch.clientX - swipeStart.x, touch.clientY - swipeStart.y);
+        swipeStart = null;
+        if (distance >= 56) {
+          event.preventDefault();
+          hideScanner();
+        }
+      }, { passive: false });
+      scanner.addEventListener("touchcancel", function () {
+        swipeStart = null;
+      }, { passive: true });
+
       const handle = document.getElementById("resize-handle");
-      const guide = document.getElementById("resize-guide");
       let resizeStart = null;
       handle.addEventListener("pointerdown", function (event) {
         if (event.pointerType === "mouse" && event.button !== 0) return;
         event.preventDefault();
         handle.setPointerCapture(event.pointerId);
         const rect = scanner.getBoundingClientRect();
-        resizeStart = { x: event.clientX, y: event.clientY, width: rect.width, height: rect.height, pointerId: event.pointerId };
+        resizeStart = { x: event.clientX, y: event.clientY, width: rect.width, height: rect.height };
       });
       handle.addEventListener("pointermove", function (event) {
         if (!resizeStart) return;
@@ -1314,26 +1219,15 @@
         settings.width = clamp(resizeStart.width + dx, 200, maxScannerWidth());
         settings.height = clamp(resizeStart.height + dy, 160, Math.min(window.innerHeight * .75, 760));
         applySettings();
-        if (event.pointerType === "touch") {
-          const nearCorner = event.clientX > window.innerWidth - 46 && event.clientY < 46;
-          guide.classList.toggle("active", nearCorner);
-        }
       });
-      handle.addEventListener("pointerup", function (event) {
+      handle.addEventListener("pointerup", function () {
         if (!resizeStart) return;
-        const hide = event.pointerType === "touch" && event.clientX > window.innerWidth - 46 && event.clientY < 46;
         resizeStart = null;
-        guide.classList.remove("active");
-        if (hide) {
-          hideScanner();
-        } else {
-          applySettings();
-          persistSettings();
-        }
+        applySettings();
+        persistSettings();
       });
       handle.addEventListener("pointercancel", function () {
         resizeStart = null;
-        guide.classList.remove("active");
       });
       const scanAreaHandle = document.getElementById("scan-area-resize");
       let scanResizeStart = null;
