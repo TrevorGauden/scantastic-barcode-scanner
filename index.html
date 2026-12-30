@@ -80,7 +80,7 @@
     }
 
     .icon-button:hover, .small-button:hover { background: var(--surface-raised); }
-    .icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+    .icon-button svg, .small-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
     .scanner-controls {
       position: absolute;
       z-index: 5;
@@ -102,6 +102,11 @@
     }
     .scanner-controls[hidden] { display: none !important; }
     .options-button { position: absolute; z-index: 6; top: 8px; right: 8px; }
+    .options-button {
+      border-color: transparent;
+      background: transparent;
+    }
+    .options-button:hover { background: color-mix(in srgb, Canvas 75%, transparent); }
     .camera-select {
       flex: 1 1 130px;
       max-width: 100%;
@@ -183,6 +188,7 @@
       overflow-wrap: anywhere;
       text-align: center;
     }
+    .viewfinder-status:empty { display: none; }
 
     .camera-video {
       position: absolute;
@@ -304,6 +310,30 @@
     .detail-grid { display: grid; grid-template-columns: minmax(90px, .7fr) minmax(0, 2fr); gap: 7px 12px; margin: 12px 0; font-size: .9rem; }
     .detail-grid dt { color: var(--muted); }
     .detail-grid dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .product-editor {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin: 12px 0;
+    }
+    .product-editor label { display: grid; gap: 4px; color: var(--muted); font-size: .82rem; }
+    .product-editor input {
+      min-width: 0;
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: .9rem;
+    }
+    .product-canonical { grid-column: 1 / -1; color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
+    .source-list { display: grid; gap: 8px; margin: 10px 0; }
+    .source-item { padding: 9px; border: 1px solid var(--line); border-radius: 8px; }
+    .source-item h3 { margin: 0 0 5px; font-size: .9rem; }
+    .source-item p { margin: 3px 0; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .focus-distance { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; font-size: .85rem; }
+    .focus-distance input { flex: 1; min-width: 70px; }
     .delete-button { color: var(--danger); }
     .empty { color: var(--muted); }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -360,10 +390,22 @@
         <div class="scanner-controls" id="scanner-controls" hidden>
           <label class="sr-only" for="camera-select">Camera</label>
           <select class="camera-select" id="camera-select" aria-label="Camera"></select>
-          <button class="small-button" id="torch-button" type="button" aria-label="Toggle flashlight" title="Flashlight" hidden>⚡</button>
-          <button class="small-button" id="image-scan-button" type="button">Image</button>
+          <button class="small-button" id="torch-button" type="button" aria-label="Toggle flashlight" title="Flashlight" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l1 4-2 2v10a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2V9L7 7l1-4Z"/><path d="M9 7h6M10 13h4"/></svg>
+          </button>
+          <label class="sr-only" for="focus-mode">Focus mode</label>
+          <select class="camera-select" id="focus-mode" aria-label="Focus mode">
+            <option value="auto">Auto focus</option>
+            <option value="manual">Manual focus</option>
+          </select>
+          <label class="focus-distance" id="focus-distance-control" hidden>
+            Focus distance
+            <input id="focus-distance" type="range">
+            <output id="focus-distance-value"></output>
+          </label>
+          <button class="small-button" id="image-scan-button" type="button">File</button>
           <input id="image-file" type="file" accept="image/*">
-          <button class="small-button close-viewer" id="hide-scanner" type="button">Close viewer</button>
+          <button class="small-button close-viewer" id="hide-scanner" type="button">Close</button>
         </div>
         <div class="viewfinder-status" id="scanner-status" role="status"></div>
         <div class="resize-handle" id="resize-handle" aria-label="Resize scanner"></div>
@@ -380,6 +422,7 @@
       "use strict";
 
       const STORAGE_KEY = "scantastic.scans.v1";
+      const PRODUCTS_KEY = "scantastic.products.v1";
       const SETTINGS_KEY = "scantastic.settings.v1";
       const scanner = document.getElementById("scanner");
       const restoreButton = document.getElementById("restore-scanner");
@@ -391,8 +434,13 @@
       const cameraSelect = document.getElementById("camera-select");
       const controls = document.getElementById("scanner-controls");
       const torchButton = document.getElementById("torch-button");
+      const focusModeSelect = document.getElementById("focus-mode");
+      const focusDistanceControl = document.getElementById("focus-distance-control");
+      const focusDistanceInput = document.getElementById("focus-distance");
+      const focusDistanceValue = document.getElementById("focus-distance-value");
       const menu = document.getElementById("list-menu");
       const fileInput = document.getElementById("import-file");
+      let products = loadProducts();
       let scans = loadScans();
       let settings = loadSettings();
       let stream = null;
@@ -405,14 +453,29 @@
       let lastCode = "";
       let lastCodeAt = 0;
       let optionsOpen = false;
+      let audioContext = null;
 
+      if (migrateLegacyScans()) {
+        persistProducts();
+        persistScans();
+      }
       applySettings();
       renderScans();
+
+      function loadProducts() {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(PRODUCTS_KEY) || "[]");
+          return Array.isArray(parsed) ? parsed.filter(isProduct) : [];
+        } catch (error) {
+          console.error("Could not read saved products:", error);
+          return [];
+        }
+      }
 
       function loadScans() {
         try {
           const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-          return Array.isArray(parsed) ? parsed.filter(isScan) : [];
+          return Array.isArray(parsed) ? parsed.filter(isScan).map(normalizeScan) : [];
         } catch (error) {
           console.error("Could not read saved scans:", error);
           return [];
@@ -434,6 +497,8 @@
             cameraId: typeof value.cameraId === "string" ? value.cameraId : "",
             scanWidth: clamp(Number(value.scanWidth) || 72, 30, 92),
             scanHeight: clamp(Number(value.scanHeight) || 58, 30, 92),
+            focusMode: value.focusMode === "manual" ? "manual" : "auto",
+            focusDistance: Number(value.focusDistance) || 0,
             layoutVersion: 2
           };
         } catch (error) {
@@ -445,6 +510,8 @@
             cameraId: "",
             scanWidth: 72,
             scanHeight: 58,
+            focusMode: "auto",
+            focusDistance: 0,
             layoutVersion: 2
           };
         }
@@ -453,6 +520,14 @@
       function persistScans() {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(scans));
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      function persistProducts() {
+        try {
+          localStorage.setItem(PRODUCTS_KEY, JSON.stringify(products));
         } catch (error) {
           showError(error);
         }
@@ -489,7 +564,74 @@
 
       function isScan(value) {
         return value && typeof value === "object" && typeof value.code === "string" &&
-          typeof value.name === "string" && typeof value.scannedAt === "string";
+          typeof value.scannedAt === "string";
+      }
+
+      function isProduct(value) {
+        return value && typeof value === "object" && typeof value.id === "string" &&
+          typeof value.displayName === "string" && Array.isArray(value.sources);
+      }
+
+      function normalizeScan(value) {
+        const scan = {
+          id: typeof value.id === "string" ? value.id : makeId(),
+          code: value.code.trim(),
+          productId: typeof value.productId === "string" ? value.productId : value.code.trim(),
+          source: typeof value.source === "string" ? value.source : "Import",
+          scannedAt: value.scannedAt,
+          message: typeof value.message === "string" ? value.message : ""
+        };
+        if (typeof value.name === "string") scan.name = value.name;
+        if (value.details && typeof value.details === "object") scan.details = value.details;
+        if (value.lookupError === true) scan.lookupError = true;
+        return scan;
+      }
+
+      function makeId() {
+        return typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : Date.now().toString(36) + Math.random().toString(36).slice(2);
+      }
+
+      function migrateLegacyScans() {
+        let changed = false;
+        scans.forEach(function (scan, index) {
+          if (scan.productId && !scan.name && !scan.details && !scan.lookupError) return;
+          const legacy = scan;
+          const productId = legacy.productId || legacy.code;
+          let product = products.find(function (item) { return item.id === productId; });
+          if (!product) {
+            const details = legacy.details && typeof legacy.details === "object" ? legacy.details : {};
+            const lookup = typeof details.Lookup === "string" ? details.Lookup : "";
+            product = {
+              id: productId,
+              brand: String(details.Brand || ""),
+              variety: legacy.name && legacy.name !== legacy.code ? legacy.name : "",
+              size: String(details.Quantity || ""),
+              displayName: legacy.name && legacy.name !== legacy.code ? legacy.name : "",
+              sources: Object.keys(details).length ? [{
+                name: "Previous lookup",
+                status: /not found/i.test(lookup) ? "not-found" : "available",
+                retrievedAt: legacy.scannedAt,
+                message: lookup,
+                data: details
+              }] : []
+            };
+            products.push(product);
+          }
+          scans[index] = {
+            id: typeof legacy.id === "string" ? legacy.id : makeId(),
+            code: legacy.code,
+            productId: productId,
+            source: typeof legacy.source === "string" ? legacy.source : "Camera",
+            scannedAt: legacy.scannedAt,
+            message: typeof legacy.message === "string" ? legacy.message :
+              (legacy.details && typeof legacy.details.Lookup === "string" ? legacy.details.Lookup :
+                (legacy.lookupError ? "Lookup failed" : ""))
+          };
+          changed = true;
+        });
+        return changed;
       }
 
       function showError(error) {
@@ -498,7 +640,7 @@
         status.textContent = name + ": " + message;
       }
 
-      function renderScans() {
+      function renderScans(expandedScanId) {
         const root = document.getElementById("scan-items");
         root.replaceChildren();
         if (!scans.length) {
@@ -508,18 +650,21 @@
           return;
         }
         scans.forEach(function (scan, index) {
+          const product = products.find(function (item) { return item.id === scan.productId; });
           const item = document.createElement("article");
           item.className = "scan-item";
+          const initiallyExpanded = scan.id === expandedScanId;
+          item.classList.toggle("expanded", initiallyExpanded);
           const summary = document.createElement("button");
           summary.type = "button";
           summary.className = "scan-summary";
-          summary.setAttribute("aria-expanded", "false");
+          summary.setAttribute("aria-expanded", String(initiallyExpanded));
           const code = document.createElement("span");
           code.className = "scan-code";
           code.textContent = scan.code;
           const name = document.createElement("span");
           name.className = "scan-name";
-          name.textContent = scan.name || scan.code;
+          name.textContent = (product && (product.displayName || canonicalName(product))) || scan.message || "";
           const mark = document.createElement("span");
           mark.className = "expand-mark";
           mark.setAttribute("aria-hidden", "true");
@@ -527,15 +672,13 @@
           summary.append(code, name, mark);
           const details = document.createElement("div");
           details.className = "scan-details";
-          details.hidden = true;
+          details.hidden = !initiallyExpanded;
           const dl = document.createElement("dl");
           dl.className = "detail-grid";
           const fields = [
             ["Scanned", new Date(scan.scannedAt).toLocaleString()],
-            ["Source", scan.source || "Barcode"],
-            ...Object.entries(scan.details || {}).filter(function (entry) {
-              return entry[1] !== null && entry[1] !== undefined && String(entry[1]).trim() !== "";
-            }).map(function (entry) { return [entry[0], String(entry[1])]; })
+            ["Source", scan.source || "Camera"],
+            ...(scan.message ? [["Lookup", scan.message]] : [])
           ];
           fields.forEach(function (field) {
             const term = document.createElement("dt");
@@ -544,36 +687,65 @@
             value.textContent = field[1];
             dl.append(term, value);
           });
-          document.getElementById("image-scan-button").addEventListener("click", function () {
-            document.getElementById("image-file").click();
+          const editor = document.createElement("form");
+          editor.className = "product-editor";
+          [["Brand", "brand"], ["Variety", "variety"], ["Size", "size"], ["Display name", "displayName"]]
+            .forEach(function (field) {
+              const label = document.createElement("label");
+              label.textContent = field[0];
+              const input = document.createElement("input");
+              input.name = field[1];
+              input.value = product ? product[field[1]] || "" : "";
+              input.autocomplete = "off";
+              label.append(input);
+              editor.append(label);
+            });
+          const canonical = document.createElement("div");
+          canonical.className = "product-canonical";
+          canonical.textContent = "Canonical name: " + (product ? canonicalName(product) : "");
+          editor.append(canonical);
+          editor.addEventListener("submit", function (event) {
+            event.preventDefault();
+            if (!product) return;
+            const values = new FormData(editor);
+            product.brand = String(values.get("brand") || "").trim();
+            product.variety = String(values.get("variety") || "").trim();
+            product.size = String(values.get("size") || "").trim();
+            product.displayName = String(values.get("displayName") || "").trim();
+            persistProducts();
+            renderScans(scan.id);
           });
-          document.getElementById("image-file").addEventListener("change", async function (event) {
-            const file = event.target.files && event.target.files[0];
-            event.target.value = "";
-            if (!file) return;
-            const generation = ++scanGeneration;
-            stopNativeStream();
-            if (scannerEngine) {
-              try { await scannerEngine.stop(); } catch (error) { /* Stopping an inactive fallback is harmless. */ }
-              scannerEngine.clear();
-              scannerEngine = null;
-              fallbackCameraActive = false;
+          const save = document.createElement("button");
+          save.type = "submit";
+          save.className = "small-button";
+          save.textContent = "Save product";
+          editor.append(save);
+          const sourceList = document.createElement("div");
+          sourceList.className = "source-list";
+          (product ? product.sources : []).forEach(function (source) {
+            const sourceItem = document.createElement("section");
+            sourceItem.className = "source-item";
+            const heading = document.createElement("h3");
+            heading.textContent = source.name + " — " + source.status;
+            sourceItem.append(heading);
+            if (source.retrievedAt) {
+              const retrieved = document.createElement("p");
+              retrieved.textContent = "Retrieved: " + new Date(source.retrievedAt).toLocaleString();
+              sourceItem.append(retrieved);
             }
-            try {
-              await loadHtml5Qrcode();
-              scannerEngine = new Html5Qrcode("html5-scanner", { verbose: false });
-              const decoded = await scannerEngine.scanFile(file, true);
-              if (generation === scanGeneration) await acceptCode(decoded, "Image");
-            } catch (error) {
-              if (generation === scanGeneration) showError(error);
-            } finally {
-              if (scannerEngine) {
-                try { scannerEngine.clear(); } catch (error) { showError(error); }
-                scannerEngine = null;
-                fallbackCameraActive = false;
-              }
-              if (optionsOpen) startScanner(selectedDeviceId());
+            if (source.message) {
+              const message = document.createElement("p");
+              message.textContent = source.message;
+              sourceItem.append(message);
             }
+            Object.entries(source.data || {}).forEach(function (entry) {
+              if (entry[1] === null || entry[1] === undefined || entry[1] === "") return;
+              const detail = document.createElement("p");
+              const value = typeof entry[1] === "string" ? entry[1] : JSON.stringify(entry[1]);
+              detail.textContent = entry[0] + ": " + value;
+              sourceItem.append(detail);
+            });
+            sourceList.append(sourceItem);
           });
           const remove = document.createElement("button");
           remove.type = "button";
@@ -584,7 +756,7 @@
             persistScans();
             renderScans();
           });
-          details.append(dl, remove);
+          details.append(dl, editor, sourceList, remove);
           summary.addEventListener("click", function () {
             const expanded = !item.classList.contains("expanded");
             item.classList.toggle("expanded", expanded);
@@ -596,47 +768,8 @@
         });
       }
 
-      async function lookupProduct(code) {
-        if (/^(?:\d{9}[\dXx]|97[89]\d{10})$/.test(code)) {
-          const bookResponse = await fetch("https://openlibrary.org/api/books?bibkeys=ISBN:" +
-            encodeURIComponent(code) + "&format=json&jscmd=data", { headers: { Accept: "application/json" } });
-          if (!bookResponse.ok) throw new Error("Open Library returned HTTP " + bookResponse.status);
-          const books = await bookResponse.json();
-          const book = books["ISBN:" + code];
-          if (book) {
-            return {
-              name: book.title || code,
-              details: {
-                Authors: (book.authors || []).map(function (author) { return author.name; }).join(", "),
-                Publishers: (book.publishers || []).map(function (publisher) { return publisher.name; }).join(", "),
-                "Publish date": book.publish_date,
-                Subjects: (book.subjects || []).slice(0, 12).map(function (subject) { return subject.name; }).join(", "),
-                Source: "Open Library"
-              }
-            };
-          }
-        }
-        const endpoint = "https://world.openfoodfacts.org/api/v2/product/" + encodeURIComponent(code) +
-          ".json?fields=product_name,product_name_en,brands,quantity,categories,ingredients_text,image_url,nutrition_grade_fr";
-        const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
-        if (!response.ok) throw new Error("Open Food Facts returned HTTP " + response.status);
-        const payload = await response.json();
-        if (payload.status !== 1 || !payload.product) {
-          return { name: code, details: { "Lookup": "No product found in Open Food Facts" } };
-        }
-        const product = payload.product;
-        const details = {
-          Brand: product.brands,
-          Quantity: product.quantity,
-          Categories: product.categories,
-          Ingredients: product.ingredients_text,
-          "Nutrition grade": product.nutrition_grade_fr,
-          Image: product.image_url
-        };
-        return {
-          name: product.product_name || product.product_name_en || product.brands || code,
-          details: details
-        };
+      function canonicalName(product) {
+        return [product.brand, product.variety, product.size].filter(Boolean).join(" ").trim();
       }
 
       async function acceptCode(rawCode, source) {
@@ -646,37 +779,129 @@
         if (code === lastCode && now - lastCodeAt < 2500) return;
         lastCode = code;
         lastCodeAt = now;
-        const cachedIndex = scans.findIndex(function (scan) { return scan.code === code; });
-        if (cachedIndex >= 0 && !scans[cachedIndex].lookupError) {
-          const cached = scans.splice(cachedIndex, 1)[0];
-          cached.source = source;
-          cached.scannedAt = new Date().toISOString();
-          scans.unshift(cached);
-          persistScans();
-          renderScans();
-          return;
+        let product = products.find(function (item) { return item.id === code; });
+        if (!product) {
+          product = { id: code, brand: "", variety: "", size: "", displayName: "", sources: [] };
+          products.push(product);
         }
+        const scan = {
+          id: makeId(),
+          code: code,
+          productId: product.id,
+          source: source,
+          scannedAt: new Date().toISOString(),
+          message: ""
+        };
+        const cachedNotFound = product.sources.find(function (item) {
+          return item.name === "Open Food Facts" && item.status === "not-found";
+        });
+        if (cachedNotFound) scan.message = cachedNotFound.message || "Not found in Open Food Facts";
+        scans.unshift(scan);
+        persistProducts();
+        persistScans();
+        renderScans();
+        playScanBeep().catch(showError);
+        if (product.sources.length && product.sources.every(function (item) { return item.status !== "error"; })) return;
         try {
-          const result = await lookupProduct(code);
-          const entry = {
-            code: code,
-            name: result.name,
-            details: result.details,
-            source: source,
-            scannedAt: new Date().toISOString()
-          };
-          const existing = scans.findIndex(function (scan) { return scan.code === code; });
-          if (existing >= 0) scans.splice(existing, 1);
-          scans.unshift(entry);
-          persistScans();
-          renderScans();
+          await lookupProduct(product, scan);
         } catch (error) {
           showError(error);
-          const entry = { code: code, name: code, details: { Lookup: error.message }, lookupError: true, source: source, scannedAt: new Date().toISOString() };
-          scans.unshift(entry);
+          scan.message = error.name + ": " + error.message;
           persistScans();
           renderScans();
         }
+      }
+
+      async function lookupProduct(product, scan) {
+        const code = product.id;
+        const sources = [];
+        if (/^(?:\d{9}[\dXx]|97[89]\d{10})$/.test(code)) {
+          try {
+            const response = await fetch("https://openlibrary.org/api/books?bibkeys=ISBN:" +
+              encodeURIComponent(code) + "&format=json&jscmd=data", { headers: { Accept: "application/json" } });
+            if (response.status === 404) {
+              sources.push({ name: "Open Library", status: "not-found", retrievedAt: new Date().toISOString(), message: "Not found (HTTP 404)", data: {} });
+            } else if (!response.ok) {
+              throw new Error("Open Library returned HTTP " + response.status);
+            } else {
+              const books = await response.json();
+              const book = books["ISBN:" + code];
+              if (book) {
+                const data = {
+                  Authors: (book.authors || []).map(function (author) { return author.name; }).join(", "),
+                  Publishers: (book.publishers || []).map(function (publisher) { return publisher.name; }).join(", "),
+                  "Publish date": book.publish_date,
+                  Subjects: (book.subjects || []).slice(0, 12).map(function (subject) { return subject.name; }).join(", ")
+                };
+                sources.push({ name: "Open Library", status: "found", retrievedAt: new Date().toISOString(), data: data });
+                product.variety = book.title || "";
+                product.displayName = book.title || "";
+              } else {
+                sources.push({ name: "Open Library", status: "not-found", retrievedAt: new Date().toISOString(), message: "No book record found", data: {} });
+              }
+            }
+          } catch (error) {
+            sources.push({ name: "Open Library", status: "error", retrievedAt: new Date().toISOString(), message: error.name + ": " + error.message, data: {} });
+          }
+        }
+        const endpoint = "https://world.openfoodfacts.org/api/v2/product/" + encodeURIComponent(code) +
+          ".json?fields=product_name,product_name_en,generic_name,brands,quantity,categories,ingredients_text,image_url,nutrition_grade_fr";
+        try {
+          const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+          if (response.status === 404) {
+            sources.push({ name: "Open Food Facts", status: "not-found", retrievedAt: new Date().toISOString(), message: "Not found in Open Food Facts (HTTP 404)", data: {} });
+          } else if (!response.ok) {
+            throw new Error("Open Food Facts returned HTTP " + response.status);
+          } else {
+            const payload = await response.json();
+            if (payload.status !== 1 || !payload.product) {
+              sources.push({ name: "Open Food Facts", status: "not-found", retrievedAt: new Date().toISOString(), message: "Not found in Open Food Facts", data: {} });
+            } else {
+              const item = payload.product;
+              const data = {
+                Categories: item.categories,
+                Ingredients: item.ingredients_text,
+                "Nutrition grade": item.nutrition_grade_fr,
+                Image: item.image_url
+              };
+              sources.push({ name: "Open Food Facts", status: "found", retrievedAt: new Date().toISOString(), data: data });
+              product.brand = item.brands || product.brand;
+              product.variety = item.generic_name || item.product_name_en || item.product_name || product.variety;
+              product.size = item.quantity || product.size;
+              product.displayName = item.product_name || item.product_name_en || product.displayName;
+            }
+          }
+        } catch (error) {
+          sources.push({ name: "Open Food Facts", status: "error", retrievedAt: new Date().toISOString(), message: error.name + ": " + error.message, data: {} });
+        }
+        product.sources = sources;
+        const notFound = sources.filter(function (item) { return item.status === "not-found"; });
+        const errors = sources.filter(function (item) { return item.status === "error"; });
+        if (notFound.some(function (item) { return item.name === "Open Food Facts"; })) {
+          scan.message = notFound.find(function (item) { return item.name === "Open Food Facts"; }).message;
+        } else if (errors.length && !product.displayName) {
+          scan.message = errors.map(function (item) { return item.message; }).join("; ");
+        }
+        persistProducts();
+        persistScans();
+        renderScans();
+      }
+
+      async function playScanBeep() {
+        const AudioContextType = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextType) return;
+        if (!audioContext) audioContext = new AudioContextType();
+        if (audioContext.state === "suspended") await audioContext.resume();
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        oscillator.frequency.value = 880;
+        gain.gain.setValueAtTime(0.0001, audioContext.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.12, audioContext.currentTime + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + 0.12);
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start();
+        oscillator.stop(audioContext.currentTime + 0.13);
       }
 
       function stopNativeStream() {
@@ -687,7 +912,7 @@
         }
         video.srcObject = null;
         torchOn = false;
-        torchButton.textContent = "⚡";
+        torchButton.setAttribute("aria-pressed", "false");
         torchButton.hidden = true;
       }
 
@@ -749,6 +974,7 @@
         }
         controls.hidden = !optionsOpen;
         torchButton.hidden = !supportsTorch();
+        updateFocusControls();
         return cameras;
       }
 
@@ -786,6 +1012,15 @@
             const detector = new BarcodeDetector();
             nativeLoop = true;
             torchButton.hidden = !supportsTorch();
+            if (settings.focusMode === "manual" && supportsManualFocus()) {
+              try {
+                await applyFocusPreference();
+              } catch (error) {
+                settings.focusMode = "auto";
+                updateFocusControls();
+                showError(error);
+              }
+            }
             scanNativeFrames(detector, generation);
           } else {
             await fallbackLiveScan(generation, deviceId || selectedDeviceId());
@@ -808,6 +1043,63 @@
           capabilities = scannerEngine.getRunningTrackCapabilities() || {};
         }
         return Boolean(capabilities && capabilities.torch);
+      }
+
+      function getTrackCapabilities() {
+        if (stream && stream.getVideoTracks().length) {
+          const track = stream.getVideoTracks()[0];
+          return track.getCapabilities ? track.getCapabilities() || {} : {};
+        }
+        if (scannerEngine && typeof scannerEngine.getRunningTrackCapabilities === "function") {
+          return scannerEngine.getRunningTrackCapabilities() || {};
+        }
+        return {};
+      }
+
+      function supportsManualFocus() {
+        const modes = getTrackCapabilities().focusMode;
+        return Array.isArray(modes) && modes.includes("manual");
+      }
+
+      function updateFocusControls() {
+        const capabilities = getTrackCapabilities();
+        const manualOption = focusModeSelect.querySelector('option[value="manual"]');
+        const manualSupported = Array.isArray(capabilities.focusMode) && capabilities.focusMode.includes("manual");
+        manualOption.disabled = !manualSupported;
+        focusModeSelect.value = settings.focusMode === "manual" && manualSupported ? "manual" : "auto";
+        const distance = capabilities.focusDistance;
+        const hasDistance = manualSupported && distance && Number.isFinite(distance.min) && Number.isFinite(distance.max);
+        focusDistanceControl.hidden = !hasDistance || settings.focusMode !== "manual";
+        if (hasDistance) {
+          focusDistanceInput.min = String(distance.min);
+          focusDistanceInput.max = String(distance.max);
+          focusDistanceInput.step = String(Number.isFinite(distance.step) && distance.step > 0 ? distance.step : 0.01);
+          settings.focusDistance = clamp(settings.focusDistance || distance.min, distance.min, distance.max);
+          focusDistanceInput.value = String(settings.focusDistance);
+          focusDistanceValue.value = String(settings.focusDistance);
+        }
+      }
+
+      async function applyFocusPreference() {
+        const capabilities = getTrackCapabilities();
+        const modes = Array.isArray(capabilities.focusMode) ? capabilities.focusMode : [];
+        const advanced = {};
+        if (settings.focusMode === "manual") {
+          if (!modes.includes("manual")) throw new Error("Manual focus is not supported by this camera");
+          advanced.focusMode = "manual";
+          if (capabilities.focusDistance) advanced.focusDistance = settings.focusDistance;
+        } else if (modes.includes("continuous")) {
+          advanced.focusMode = "continuous";
+        }
+        if (!Object.keys(advanced).length) return;
+        const constraints = { advanced: [advanced] };
+        const track = stream && stream.getVideoTracks()[0];
+        if (track) await track.applyConstraints(constraints);
+        else if (scannerEngine && typeof scannerEngine.applyVideoConstraints === "function") {
+          await scannerEngine.applyVideoConstraints(constraints);
+        } else {
+          throw new Error("Focus controls are not available");
+        }
       }
 
       function getScanFrame() {
@@ -879,6 +1171,16 @@
         }
         fallbackCameraActive = true;
         controls.hidden = !optionsOpen;
+        updateFocusControls();
+        if (settings.focusMode === "manual" && supportsManualFocus()) {
+          try {
+            await applyFocusPreference();
+          } catch (error) {
+            settings.focusMode = "auto";
+            updateFocusControls();
+            showError(error);
+          }
+        }
       }
 
       async function toggleOptions() {
@@ -904,11 +1206,70 @@
       document.getElementById("hide-scanner").addEventListener("click", function () {
         hideScanner();
       });
+      document.getElementById("image-scan-button").addEventListener("click", function () {
+        document.getElementById("image-file").click();
+      });
+      document.getElementById("image-file").addEventListener("change", async function (event) {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = "";
+        if (!file) return;
+        const generation = ++scanGeneration;
+        stopNativeStream();
+        if (scannerEngine) {
+          try { await scannerEngine.stop(); } catch (error) { /* Stopping an inactive fallback is harmless. */ }
+          scannerEngine.clear();
+          scannerEngine = null;
+          fallbackCameraActive = false;
+        }
+        try {
+          await loadHtml5Qrcode();
+          scannerEngine = new Html5Qrcode("html5-scanner", { verbose: false });
+          const decoded = await scannerEngine.scanFile(file, true);
+          if (generation === scanGeneration) await acceptCode(decoded, "File");
+        } catch (error) {
+          if (generation === scanGeneration) showError(error);
+        } finally {
+          if (scannerEngine) {
+            try { scannerEngine.clear(); } catch (error) { showError(error); }
+            scannerEngine = null;
+            fallbackCameraActive = false;
+          }
+          if (optionsOpen) startScanner(selectedDeviceId());
+        }
+      });
 
       cameraSelect.addEventListener("change", function () {
         settings.cameraId = cameraSelect.value;
         persistSettings();
         startScanner(cameraSelect.value);
+      });
+
+      focusModeSelect.addEventListener("change", async function () {
+        const previous = settings.focusMode;
+        settings.focusMode = focusModeSelect.value;
+        try {
+          await applyFocusPreference();
+          updateFocusControls();
+          persistSettings();
+        } catch (error) {
+          settings.focusMode = previous;
+          updateFocusControls();
+          showError(error);
+        }
+      });
+
+      focusDistanceInput.addEventListener("input", function () {
+        focusDistanceValue.value = focusDistanceInput.value;
+      });
+
+      focusDistanceInput.addEventListener("change", async function () {
+        settings.focusDistance = Number(focusDistanceInput.value);
+        try {
+          await applyFocusPreference();
+          persistSettings();
+        } catch (error) {
+          showError(error);
+        }
       });
 
       torchButton.addEventListener("click", async function () {
@@ -922,12 +1283,19 @@
             await scannerEngine.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
           }
           torchButton.setAttribute("aria-pressed", String(torchOn));
-          torchButton.textContent = torchOn ? "⚡✓" : "⚡";
+          torchButton.setAttribute("aria-pressed", String(torchOn));
         } catch (error) {
           torchOn = false;
           showError(error);
         }
       });
+
+      document.addEventListener("pointerdown", function () {
+        const AudioContextType = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextType) return;
+        if (!audioContext) audioContext = new AudioContextType();
+        if (audioContext.state === "suspended") audioContext.resume().catch(showError);
+      }, { once: true });
 
       const handle = document.getElementById("resize-handle");
       const guide = document.getElementById("resize-guide");
@@ -1019,14 +1387,17 @@
         this.setAttribute("aria-expanded", String(opening));
       });
       document.getElementById("export-json").addEventListener("click", function () {
-        download("scantastic-scans.json", JSON.stringify(scans, null, 2), "application/json");
+        download("scantastic-scans.json", JSON.stringify({ version: 2, products: products, scans: scans }, null, 2), "application/json");
         menu.hidden = true;
       });
       document.getElementById("export-csv").addEventListener("click", function () {
-        const keys = Array.from(new Set(scans.flatMap(function (scan) { return Object.keys(scan.details || {}); })));
-        const rows = [["code", "name", "source", "scannedAt"].concat(keys)];
+        const rows = [["recordType", "id", "code", "productId", "source", "scannedAt", "message", "brand", "variety", "size", "displayName", "productSources"]];
+        products.forEach(function (product) {
+          rows.push(["product", product.id, "", product.id, "", "", "", product.brand, product.variety, product.size,
+            product.displayName, JSON.stringify(product.sources)]);
+        });
         scans.forEach(function (scan) {
-          rows.push([scan.code, scan.name, scan.source || "", scan.scannedAt].concat(keys.map(function (key) { return scan.details && scan.details[key] || ""; })));
+          rows.push(["scan", scan.id, scan.code, scan.productId, scan.source, scan.scannedAt, scan.message, "", "", "", "", ""]);
         });
         download("scantastic-scans.csv", rows.map(function (row) { return row.map(csvCell).join(","); }).join("\r\n"), "text/csv;charset=utf-8");
         menu.hidden = true;
@@ -1041,11 +1412,33 @@
         try {
           const text = await file.text();
           const imported = file.name.toLowerCase().endsWith(".csv") ? parseCsv(text) : JSON.parse(text);
-          if (!Array.isArray(imported)) throw new TypeError("Import must contain a list of scans");
-          const valid = imported.map(normalizeImportedScan).filter(Boolean);
-          const byCode = new Map(scans.map(function (scan) { return [scan.code, scan]; }));
-          valid.forEach(function (scan) { byCode.set(scan.code, scan); });
-          scans = Array.from(byCode.values()).sort(function (a, b) { return b.scannedAt.localeCompare(a.scannedAt); });
+          let importedProducts = [];
+          let importedScans = [];
+          if (Array.isArray(imported)) {
+            imported.forEach(function (value) {
+              if (value && value.recordType === "product") {
+                const product = normalizeImportedProduct(value);
+                if (product) importedProducts.push(product);
+                return;
+              }
+              const normalized = normalizeImportedScan(value);
+              if (!normalized) return;
+              importedScans.push(normalized.scan);
+              if (normalized.product) importedProducts.push(normalized.product);
+            });
+          } else if (imported && Array.isArray(imported.products) && Array.isArray(imported.scans)) {
+            importedProducts = imported.products.filter(isProduct);
+            importedScans = imported.scans.filter(isScan).map(normalizeScan);
+          } else {
+            throw new TypeError("Import must contain scans and products");
+          }
+          const productsById = new Map(products.map(function (product) { return [product.id, product]; }));
+          importedProducts.forEach(function (product) { productsById.set(product.id, product); });
+          products = Array.from(productsById.values());
+          const scansById = new Map(scans.map(function (scan) { return [scan.id, scan]; }));
+          importedScans.forEach(function (scan) { scansById.set(scan.id, scan); });
+          scans = Array.from(scansById.values()).sort(function (a, b) { return b.scannedAt.localeCompare(a.scannedAt); });
+          persistProducts();
           persistScans();
           renderScans();
         } catch (error) {
@@ -1057,25 +1450,73 @@
 
       function normalizeImportedScan(value) {
         if (!value || typeof value.code !== "string" || !value.code.trim()) return null;
-        if (typeof value.name === "string") {
-          return {
-            code: value.code.trim(),
-            name: value.name,
-            details: value.details && typeof value.details === "object" ? value.details : {},
-            source: value.source || "Import",
-            scannedAt: value.scannedAt && !Number.isNaN(Date.parse(value.scannedAt)) ? value.scannedAt : new Date().toISOString(),
-            lookupError: value.lookupError === true
+        const code = value.code.trim();
+        const scannedAt = value.scannedAt && !Number.isNaN(Date.parse(value.scannedAt))
+          ? value.scannedAt
+          : new Date().toISOString();
+        const details = value.details && typeof value.details === "object"
+          ? value.details
+          : Object.keys(value).reduce(function (result, key) {
+            if (!["recordType", "id", "code", "productId", "source", "scannedAt", "message",
+              "name", "brand", "variety", "size", "displayName", "productSources"].includes(key)) {
+              result[key] = value[key];
+            }
+            return result;
+          }, {});
+        let product = null;
+        if (value.product && isProduct(value.product)) {
+          product = value.product;
+        } else if (value.productSources || value.brand || value.variety || value.size || value.displayName ||
+                   typeof value.name === "string" || Object.keys(details).length) {
+          let sources = Array.isArray(value.productSources) ? value.productSources : [];
+          if (typeof value.productSources === "string" && value.productSources) sources = JSON.parse(value.productSources);
+          if (!Array.isArray(sources) && value.productSources) throw new TypeError("Product sources must be a list");
+          const legacyData = Object.keys(details).length ? details : {};
+          if (!sources.length && Object.keys(legacyData).length) {
+            const lookup = String(legacyData.Lookup || "");
+            sources = [{
+              name: "Imported source data",
+              status: /not found/i.test(lookup) ? "not-found" : "available",
+              retrievedAt: scannedAt,
+              message: lookup,
+              data: legacyData
+            }];
+          }
+          product = {
+            id: typeof value.productId === "string" ? value.productId : code,
+            brand: String(value.brand || details.Brand || ""),
+            variety: String(value.variety || (value.name && value.name !== code ? value.name : "")),
+            size: String(value.size || details.Quantity || ""),
+            displayName: String(value.displayName || (value.name && value.name !== code ? value.name : "")),
+            sources: sources
           };
         }
         return {
-          code: value.code.trim(),
-          name: typeof value.product_name === "string" && value.product_name ? value.product_name : value.code.trim(),
-          details: Object.keys(value).reduce(function (result, key) {
-            if (!["code", "name", "source", "scannedAt"].includes(key)) result[key] = value[key];
-            return result;
-          }, {}),
-          source: "Import",
-          scannedAt: new Date().toISOString()
+          scan: normalizeScan({
+            id: value.id,
+            code: code,
+            productId: value.productId || (product && product.id) || code,
+            source: value.source || "Import",
+            scannedAt: scannedAt,
+            message: value.message || (value.lookupError ? String(details.Lookup || "Lookup failed") : "")
+          }),
+          product: product
+        };
+      }
+
+      function normalizeImportedProduct(value) {
+        const id = typeof value.id === "string" ? value.id : value.productId;
+        if (typeof id !== "string" || !id.trim()) return null;
+        let sources = Array.isArray(value.productSources) ? value.productSources : [];
+        if (typeof value.productSources === "string" && value.productSources) sources = JSON.parse(value.productSources);
+        if (!Array.isArray(sources)) throw new TypeError("Product sources must be a list");
+        return {
+          id: id.trim(),
+          brand: String(value.brand || ""),
+          variety: String(value.variety || ""),
+          size: String(value.size || ""),
+          displayName: String(value.displayName || ""),
+          sources: sources
         };
       }
 
@@ -1104,10 +1545,6 @@
         return rows.filter(function (line) { return line.some(Boolean); }).map(function (line) {
           const item = {};
           headers.forEach(function (header, index) { item[header] = line[index] || ""; });
-          item.details = headers.reduce(function (details, header, index) {
-            if (!["code", "name", "source", "scannedAt"].includes(header)) details[header] = line[index] || "";
-            return details;
-          }, {});
           return item;
         });
       }
