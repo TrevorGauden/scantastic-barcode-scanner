@@ -1,6 +1,8 @@
-import { interpretScan, lookupProduct, isValidGtin } from "./scan-interpreter.js";
+import { interpretScan, lookupProduct, lookupSourceNames, isValidGtin } from "./scan-interpreter.js";
 import { Scanner } from "./scanner.js";
-import { canonicalName, renderProductList } from "./product-list.js";
+import {
+  canonicalName, locationNames, renderCountList, renderPickingList, renderProductList, renderStockingList
+} from "./product-list.js";
 import { renderScanList } from "./scan-list.js";
 
 const SCANS_KEY = "scantastic.scans.v1";
@@ -11,18 +13,29 @@ const status = document.getElementById("scanner-status");
 const scanRoot = document.getElementById("scan-items");
 const viewSelect = document.getElementById("list-mode");
 const orderSelect = document.getElementById("product-order");
+const countLocationSelect = document.getElementById("count-location");
+const unitAdjustmentButton = document.getElementById("unit-adjust-mode");
+const pickOrderSelect = document.getElementById("pick-order");
 const menu = document.getElementById("list-menu");
 const menuButton = document.getElementById("list-menu-button");
 const importFile = document.getElementById("import-file");
 
-let products = readArray(PRODUCTS_KEY, isProduct);
+let products = readArray(PRODUCTS_KEY, isProduct).map(normalizeProduct);
 let scans = readArray(SCANS_KEY, isScan).map(normalizeScan);
 let settings = loadSettings();
 let activeView = "scans";
 let productOrder = localStorage.getItem("scantastic.product-order.v1") || "first-scan";
+let countLocation = localStorage.getItem("scantastic.count-location.v1") || "";
+let adjustmentMode = "add";
+let pickOrder = localStorage.getItem("scantastic.pick-order.v1") || "most-empty";
+if (!["first-scan", "alphabetical", "shelf-position"].includes(productOrder)) productOrder = "first-scan";
+if (pickOrder !== "most-empty" && pickOrder !== "alphabetical") pickOrder = "most-empty";
 let lastAcceptedAt = 0;
 let lastAcceptedCode = "";
+let lastOperationalScanProductId = "";
+let highlightedProductId = "";
 let audioContext;
+const pendingLookups = new Set();
 
 migrateLegacyScans();
 
@@ -53,6 +66,7 @@ const scanner = new Scanner({
 
 viewSelect.value = activeView;
 orderSelect.value = productOrder;
+pickOrderSelect.value = pickOrder;
 render();
 updateLayout();
 if (!settings.hidden) scanner.start(settings.cameraId || undefined);
@@ -134,6 +148,54 @@ function normalizeScan(value) {
   });
 }
 
+function normalizeProduct(value) {
+  const product = Object.assign({}, value);
+  product.shelf = typeof value.shelf === "string" ? value.shelf.trim() : "";
+  product.shelfPosition = typeof value.shelfPosition === "string" ? value.shelfPosition.trim() : "";
+  let hasDisplayLocation = false;
+  product.locations = (Array.isArray(value.locations) ? value.locations : [])
+    .filter(function (location) {
+      return location && typeof location === "object" && typeof location.name === "string" && location.name.trim();
+    })
+    .map(function (location) {
+      const requestedDisplay = location.role === "display" || /display cooler/i.test(location.name);
+      const displayLocation = requestedDisplay && !hasDisplayLocation;
+      if (displayLocation) hasDisplayLocation = true;
+      return {
+        name: location.name.trim(),
+        role: displayLocation ? "display" : "backstock",
+        quantity: Number.isFinite(location.quantity) && location.quantity >= 0 ? location.quantity : null,
+        capacity: displayLocation && Number.isFinite(location.capacity) && location.capacity >= 0
+          ? location.capacity
+          : null
+      };
+    });
+  const pendingMoves = Array.isArray(value.movePlans) ? value.movePlans :
+    value.movePlan && typeof value.movePlan === "object" ? [value.movePlan] : [];
+  const display = product.locations.find(function (location) { return location.role === "display"; });
+  product.movePlans = pendingMoves.reduce(function (plans, move) {
+    if (!move || typeof move.sourceLocation !== "string" ||
+        !Number.isInteger(move.quantity) || move.quantity < 1) return plans;
+    const source = product.locations.find(function (location) {
+      return location.role !== "display" &&
+        location.name.toLocaleLowerCase() === move.sourceLocation.toLocaleLowerCase();
+    });
+    const backstock = product.locations.filter(function (location) { return location.role !== "display"; });
+    if (!source || !display || (move.backToBackstock === true && !backstock.length) ||
+        plans.some(function (item) { return item.sourceLocation === source.name; })) return plans;
+    plans.push({
+      sourceLocation: source.name,
+      quantity: move.quantity,
+      backToBackstock: move.backToBackstock === true
+    });
+    return plans;
+  }, []);
+  delete product.movePlan;
+  delete product.inStocking;
+  delete product.dateTracked;
+  return product;
+}
+
 function migrateLegacyScans() {
   let changed = false;
   scans.forEach(function (scan, index) {
@@ -190,17 +252,182 @@ function updateLayout() {
 }
 
 function render() {
-  document.getElementById("list-title").textContent = activeView === "scans" ? "Scans" : "Products";
+  document.getElementById("list-title").textContent = activeView === "scans" ? "Scans" :
+    activeView === "products" ? "Products" :
+      activeView === "counting" ? "Counting" :
+        activeView === "picking" ? "Picking" : "Stocking";
   orderSelect.hidden = activeView !== "products";
+  const operationalView = ["counting", "picking", "stocking"].includes(activeView);
+  unitAdjustmentButton.hidden = !operationalView;
+  unitAdjustmentButton.textContent = adjustmentMode === "add" ? "Add Unit" : "Subtract Unit";
+  unitAdjustmentButton.setAttribute("aria-pressed", String(adjustmentMode === "subtract"));
+  const locations = locationNames(products);
+  if (!locations.some(function (name) { return name.toLocaleLowerCase() === countLocation.toLocaleLowerCase(); })) {
+    countLocation = locations[0] || "";
+  }
+  countLocationSelect.replaceChildren();
+  locations.forEach(function (name) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    countLocationSelect.append(option);
+  });
+  countLocationSelect.value = countLocation;
+  countLocationSelect.disabled = locations.length === 0;
+  countLocationSelect.hidden = activeView !== "counting";
+  pickOrderSelect.hidden = activeView !== "picking";
   if (activeView === "scans") {
     renderScanList(scanRoot, scans, products, saveProduct, deleteScan);
-  } else {
+  } else if (activeView === "products") {
     renderProductList(scanRoot, products, scans, productOrder, saveProduct);
+  } else if (activeView === "counting") {
+    renderCountList(scanRoot, products, countLocation, adjustmentMode, adjustStock);
+  } else if (activeView === "picking") {
+    renderPickingList(scanRoot, products, pickOrder, adjustmentMode, adjustPick);
+  } else {
+    renderStockingList(scanRoot, products, adjustmentMode, adjustMove, toggleMoveDirection, confirmMove, removeMove);
   }
+  if (highlightedProductId) highlightProduct(highlightedProductId, false);
 }
 
 function saveProduct(product, values) {
-  Object.assign(product, values);
+  const uniqueNames = values.backstockLocations.filter(function (name, index, names) {
+    return names.findIndex(function (candidate) {
+      return candidate.toLocaleLowerCase() === name.toLocaleLowerCase();
+    }) === index && name.toLocaleLowerCase() !== values.displayLocation.toLocaleLowerCase();
+  });
+  const oldLocations = product.locations || [];
+  const display = values.displayLocation ? oldLocations.find(function (location) {
+    return location.role === "display";
+  }) : null;
+  const locations = values.displayLocation ? [{
+    name: values.displayLocation,
+    role: "display",
+    quantity: display ? display.quantity : null,
+    capacity: values.displayCapacity
+  }] : [];
+  uniqueNames.forEach(function (name) {
+    const existing = oldLocations.find(function (location) {
+      return location.role !== "display" && location.name.toLocaleLowerCase() === name.toLocaleLowerCase();
+    });
+    locations.push(existing || {
+      name: name,
+      role: "backstock",
+      quantity: null,
+      capacity: null
+    });
+  });
+  const nextCanonicalName = canonicalName(values);
+  const displayNameIsDerived = product.displayNameManual === false || !product.displayName ||
+    product.displayName === canonicalName(product);
+  const displayName = !values.displayName || (displayNameIsDerived && values.displayName === product.displayName)
+    ? nextCanonicalName
+    : values.displayName;
+  const productValues = Object.assign({}, values, {
+    displayName: displayName,
+    displayNameManual: Boolean(displayName && displayName !== nextCanonicalName)
+  });
+  delete productValues.displayLocation;
+  delete productValues.displayCapacity;
+  delete productValues.backstockLocations;
+  Object.assign(product, productValues, { locations: locations });
+  const hasDisplay = locations.some(function (location) { return location.role === "display"; });
+  const hasBackstock = locations.some(function (location) { return location.role !== "display"; });
+  product.movePlans = (product.movePlans || []).filter(function (move) {
+    return hasDisplay && hasBackstock && locations.some(function (location) {
+      return location.role !== "display" &&
+        location.name.toLocaleLowerCase() === move.sourceLocation.toLocaleLowerCase();
+    });
+  });
+  delete product.dateTracked;
+  persistProducts();
+  render();
+}
+
+function adjustStock(product, locationIndex, mode) {
+  const location = product.locations && product.locations[locationIndex];
+  if (!location) return;
+  const current = Number.isFinite(location.quantity) ? location.quantity : 0;
+  location.quantity = Math.max(0, current + (mode === "add" ? 1 : -1));
+  persistProducts();
+  render();
+  highlightProduct(product.id);
+}
+
+function adjustPick(product, sourceName, mode) {
+  const source = (product.locations || []).find(function (location) {
+    return location.role !== "display" && location.name === sourceName;
+  });
+  if (!source || !(product.locations || []).some(function (location) { return location.role === "display"; })) return;
+  product.movePlans = product.movePlans || [];
+  let plan = product.movePlans.find(function (move) { return move.sourceLocation === sourceName; });
+  if (!plan && mode === "subtract") return;
+  if (!plan) {
+    plan = { sourceLocation: sourceName, quantity: 0, backToBackstock: false };
+    product.movePlans.push(plan);
+  }
+  plan.quantity = Math.max(0, plan.quantity + (mode === "add" ? 1 : -1));
+  if (plan.quantity === 0) {
+    product.movePlans = product.movePlans.filter(function (move) { return move !== plan; });
+  }
+  persistProducts();
+  render();
+  highlightProduct(product.id);
+}
+
+function adjustMove(product, sourceName, mode) {
+  adjustPick(product, sourceName, mode);
+}
+
+function toggleMoveDirection(product, sourceName) {
+  const plan = (product.movePlans || []).find(function (move) { return move.sourceLocation === sourceName; });
+  if (!plan || !(product.locations || []).some(function (location) {
+    return location.role !== "display";
+  })) return;
+  plan.backToBackstock = !plan.backToBackstock;
+  persistProducts();
+  render();
+  highlightProduct(product.id);
+}
+
+function confirmMove(product, sourceName) {
+  const plan = (product.movePlans || []).find(function (move) { return move.sourceLocation === sourceName; });
+  const display = (product.locations || []).find(function (location) { return location.role === "display"; });
+  const backstock = (product.locations || []).filter(function (location) { return location.role !== "display"; })
+    .sort(function (left, right) { return left.name.localeCompare(right.name, undefined, { sensitivity: "base" }); });
+  if (!plan || !display) return;
+  const source = plan.backToBackstock
+    ? display
+    : backstock.find(function (location) { return location.name === plan.sourceLocation; });
+  const destination = plan.backToBackstock ? backstock[0] : display;
+  const quantity = plan.quantity;
+  if (!source || !destination || source === destination || !Number.isInteger(quantity) || quantity < 1 ||
+      (Number.isFinite(source.quantity) && quantity > source.quantity) ||
+      (destination.role === "display" && Number.isFinite(destination.capacity) &&
+        Number.isFinite(destination.quantity) && quantity > destination.capacity - destination.quantity)) {
+    showError(new Error("Move must fit the known source count and destination capacity"));
+    return;
+  }
+  if (Number.isFinite(source.quantity)) source.quantity -= quantity;
+  if (Number.isFinite(destination.quantity)) destination.quantity += quantity;
+  product.movePlans = product.movePlans.filter(function (move) { return move !== plan; });
+  persistProducts();
+  render();
+}
+
+function removeMove(product, sourceName) {
+  product.movePlans = (product.movePlans || []).filter(function (move) {
+    return move.sourceLocation !== sourceName;
+  });
+  persistProducts();
+  render();
+}
+
+function clearCounts() {
+  if (!window.confirm("Clear all location counts? Locations, display capacities, and picked moves will be kept.")) return;
+  products.forEach(function (product) {
+    (product.locations || []).forEach(function (location) { location.quantity = null; });
+  });
   persistProducts();
   render();
 }
@@ -215,14 +442,28 @@ async function acceptScan(rawValue, source) {
   const interpreted = interpretScan(rawValue);
   const code = interpreted.lookupCode || interpreted.rawCode;
   const now = Date.now();
-  if (now - lastAcceptedAt < 1300 || (code === lastAcceptedCode && now - lastAcceptedAt < 2500)) return;
+  const operationalView = ["counting", "picking", "stocking"].includes(activeView);
+  if (now - lastAcceptedAt < 1300 ||
+      (!operationalView && code === lastAcceptedCode && now - lastAcceptedAt < 2500)) return;
   lastAcceptedAt = now;
   lastAcceptedCode = code;
   const validCode = interpreted.lookupCode && isValidGtin(interpreted.lookupCode);
   let product = validCode ? products.find(function (item) { return item.id === interpreted.lookupCode; }) : null;
+  let createdProduct = false;
   if (validCode && !product) {
-    product = { id: interpreted.lookupCode, brand: "", variety: "", size: "", displayName: "", sources: [] };
+    product = {
+      id: interpreted.lookupCode,
+      brand: "",
+      variety: "",
+      size: "",
+      displayName: "",
+      shelf: "",
+      shelfPosition: "",
+      sources: [],
+      locations: []
+    };
     products.push(product);
+    createdProduct = true;
   }
   const scan = {
     id: makeId(),
@@ -234,7 +475,7 @@ async function acceptScan(rawValue, source) {
     scannedAt: new Date().toISOString(),
     message: validCode ? "" : "No valid GTIN found"
   };
-  if (product && product.sources.length && product.sources.every(function (item) { return item.status !== "error"; })) {
+  if (product) {
     const notFound = product.sources.find(function (item) { return item.status === "not-found"; });
     if (notFound) scan.message = notFound.message || "Not found";
   }
@@ -242,20 +483,98 @@ async function acceptScan(rawValue, source) {
   persistProducts();
   persistScans();
   render();
-  playScanBeep().catch(showError);
-  if (!product || (product.sources.length && product.sources.every(function (item) { return item.status !== "error"; }))) return;
-  const result = await lookupProduct(product.id);
-  product.sources = result.sources;
-  Object.assign(product, result.product);
-  const notFound = result.sources.find(function (item) { return item.name === "Open Food Facts" && item.status === "not-found"; });
-  if (notFound) scan.message = notFound.message;
-  else if (!product.displayName) {
-    const errors = result.sources.filter(function (item) { return item.status === "error"; });
-    if (errors.length) scan.message = errors.map(function (item) { return item.message; }).join("; ");
+  if (product && ["counting", "picking", "stocking"].includes(activeView)) {
+    const repeated = lastOperationalScanProductId === product.id;
+    lastOperationalScanProductId = product.id;
+    if (!repeated) {
+      highlightProduct(product.id);
+    } else if (activeView === "counting") {
+      const locationIndex = (product.locations || []).findIndex(function (location) {
+        return location.name.toLocaleLowerCase() === countLocation.toLocaleLowerCase();
+      });
+      if (locationIndex >= 0) adjustStock(product, locationIndex, adjustmentMode);
+      else highlightProduct(product.id);
+    } else if (activeView === "picking") {
+      const source = (product.locations || []).filter(function (location) { return location.role !== "display"; })
+        .sort(function (left, right) {
+          return left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
+        })[0];
+      if (source) adjustPick(product, source.name, adjustmentMode);
+    } else {
+      highlightProduct(product.id);
+    }
   }
+  playScanBeep().catch(showError);
+  if (!product || pendingLookups.has(product.id)) return;
+  const priorSources = product.sources.slice();
+  const attemptedNames = priorSources.map(function (item) { return item.name; });
+  const pendingNames = lookupSourceNames(product.id).filter(function (name) {
+    return !attemptedNames.includes(name);
+  });
+  if (!pendingNames.length) return;
+  pendingLookups.add(product.id);
+  product.sources = priorSources.concat(pendingNames.map(function (name) {
+    return {
+      name: name,
+      status: "pending",
+      retrievedAt: new Date().toISOString(),
+      message: "Lookup in progress",
+      data: {}
+    };
+  }));
   persistProducts();
-  persistScans();
-  render();
+  try {
+    const result = await lookupProduct(product.id, undefined, attemptedNames);
+    product.sources = priorSources.concat(result.sources);
+    Object.assign(product, result.product);
+    if (createdProduct) {
+      const name = canonicalName(product);
+      product.displayName = name || product.displayName || product.id;
+      product.displayNameManual = false;
+    }
+    const notFound = result.sources.find(function (item) { return item.status === "not-found"; });
+    if (notFound) scan.message = notFound.message;
+    else if (!product.displayName) {
+      const errors = result.sources.filter(function (item) { return item.status === "error"; });
+      if (errors.length) scan.message = errors.map(function (item) { return item.message; }).join("; ");
+    }
+    persistProducts();
+    persistScans();
+    render();
+    if (["counting", "picking", "stocking"].includes(activeView)) highlightProduct(product.id);
+  } catch (error) {
+    const message = (error && error.name ? error.name + ": " : "") +
+      (error && error.message ? error.message : String(error));
+    product.sources = product.sources.map(function (item) {
+      return pendingNames.includes(item.name) && item.status === "pending"
+        ? Object.assign({}, item, { status: "error", retrievedAt: new Date().toISOString(), message: message })
+        : item;
+    });
+    scan.message = message;
+    showError(error);
+    persistProducts();
+    persistScans();
+    render();
+  } finally {
+    pendingLookups.delete(product.id);
+  }
+}
+
+function highlightProduct(id, scroll) {
+  const previous = Array.from(scanRoot.children).find(function (element) {
+    return element.dataset.productId === highlightedProductId;
+  });
+  if (previous) previous.classList.remove("is-highlighted");
+  const target = Array.from(scanRoot.children).find(function (element) {
+    return element.dataset.productId === id;
+  });
+  if (!target) return;
+  highlightedProductId = id;
+  target.classList.add("is-highlighted");
+  if (scroll === false) return;
+  target.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+  const control = target.matches("button") ? target : target.querySelector("button");
+  if (control) control.focus({ preventScroll: true });
 }
 
 async function playScanBeep() {
@@ -288,11 +607,33 @@ function closeMenu() {
 
 viewSelect.addEventListener("change", function () {
   activeView = viewSelect.value;
+  lastOperationalScanProductId = "";
   render();
 });
 orderSelect.addEventListener("change", function () {
   productOrder = orderSelect.value;
   try { localStorage.setItem("scantastic.product-order.v1", productOrder); }
+  catch (error) { showError(error); }
+  render();
+});
+countLocationSelect.addEventListener("change", function () {
+  countLocation = countLocationSelect.value;
+  lastOperationalScanProductId = "";
+  try { localStorage.setItem("scantastic.count-location.v1", countLocation); }
+  catch (error) { showError(error); }
+  render();
+});
+unitAdjustmentButton.addEventListener("click", function () {
+  adjustmentMode = adjustmentMode === "add" ? "subtract" : "add";
+  render();
+});
+document.getElementById("clear-counts").addEventListener("click", function () {
+  closeMenu();
+  clearCounts();
+});
+pickOrderSelect.addEventListener("change", function () {
+  pickOrder = pickOrderSelect.value;
+  try { localStorage.setItem("scantastic.pick-order.v1", pickOrder); }
   catch (error) { showError(error); }
   render();
 });
@@ -324,7 +665,7 @@ importFile.addEventListener("change", async function () {
     if (!Array.isArray(incomingProducts) || !Array.isArray(incomingScans)) {
       throw new TypeError("Import file must contain product and scan arrays");
     }
-    incomingProducts.filter(isProduct).forEach(function (product) {
+    incomingProducts.filter(isProduct).map(normalizeProduct).forEach(function (product) {
       const existing = products.find(function (item) { return item.id === product.id; });
       if (existing) Object.assign(existing, product);
       else products.push(product);

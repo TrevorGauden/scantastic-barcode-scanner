@@ -16,26 +16,29 @@ export function renderScanList(root, scans, products, onSaveProduct, onDeleteSca
     summary.type = "button";
     summary.className = "scan-summary";
     summary.setAttribute("aria-expanded", "false");
-    const code = document.createElement("span");
-    code.className = "scan-code";
-    code.textContent = scan.code;
     const name = document.createElement("span");
-    name.className = "scan-name";
-    name.textContent = (product && (product.displayName || product.canonicalName || "")) || scan.message || "";
+    name.className = "scan-code";
+    name.textContent = (product && (product.displayName || product.canonicalName || "")) || scan.message || "Unknown item";
     const mark = document.createElement("span");
     mark.className = "expand-mark";
     mark.setAttribute("aria-hidden", "true");
     mark.textContent = "⌄";
-    summary.append(code, name, mark);
+    summary.append(name, mark);
     const details = document.createElement("div");
     details.className = "scan-details";
     details.hidden = true;
+    const rawValue = document.createElement("p");
+    rawValue.className = "scan-input";
+    rawValue.textContent = scan.rawCode || scan.code;
+    const metadata = document.createElement("p");
+    metadata.className = "scan-meta";
+    metadata.textContent = (scan.source || "Camera") + " · " + new Date(scan.scannedAt).toLocaleString();
+    details.append(rawValue, metadata);
     const fields = [
-      ["Scanned", new Date(scan.scannedAt).toLocaleString()],
-      ["Source", scan.source || "Camera"],
-      ...(scan.rawCode && scan.rawCode !== scan.code ? [["Scanned value", scan.rawCode]] : []),
       ...(scan.message ? [["Lookup", scan.message]] : []),
-      ...Object.entries(scan.fields || {}).map(function (entry) { return [entry[0], entry[1]]; })
+      ...Object.entries(scan.fields || {}).map(function (entry) {
+        return [entry[0].replace(/^AI \d+ — /, ""), entry[1]];
+      })
     ];
     const grid = document.createElement("dl");
     grid.className = "detail-grid";
@@ -46,7 +49,7 @@ export function renderScanList(root, scans, products, onSaveProduct, onDeleteSca
       value.textContent = String(field[1]);
       grid.append(term, value);
     });
-    details.append(grid);
+    if (fields.length) details.append(grid);
     if (product) {
       details.append(createProductEditor(product, onSaveProduct));
       appendProductSources(details, product);

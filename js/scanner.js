@@ -18,6 +18,8 @@ export class Scanner {
     this.onSettingsChanged = options.onSettingsChanged;
     this.onScan = options.onScan;
     this.onError = options.onError;
+    this.lastCameraCode = "";
+    this.lastCameraDetectedAt = 0;
     this.stream = null;
     this.engine = null;
     this.fallbackActive = false;
@@ -37,6 +39,18 @@ export class Scanner {
 
   settings() {
     return this.getSettings();
+  }
+
+  acceptCameraScan(rawValue) {
+    const code = String(rawValue);
+    const now = Date.now();
+    if (code === this.lastCameraCode && now - this.lastCameraDetectedAt < 1300) {
+      this.lastCameraDetectedAt = now;
+      return;
+    }
+    this.lastCameraCode = code;
+    this.lastCameraDetectedAt = now;
+    this.onScan(rawValue, "Camera");
   }
 
   applySettings() {
@@ -219,7 +233,7 @@ export class Scanner {
     try {
       if (this.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         const results = await detector.detect(this.getScanFrame());
-        if (results.length) this.onScan(results[0].rawValue, "Camera");
+        if (results.length) this.acceptCameraScan(results[0].rawValue);
       }
     } catch (error) {
       this.stopNativeStream();
@@ -267,7 +281,7 @@ export class Scanner {
           height: Math.floor(height * settings.scanHeight / 100)
         })
       },
-      (decodedText) => this.onScan(decodedText, "Camera"),
+      (decodedText) => this.acceptCameraScan(decodedText),
       () => {}
     );
     if (generation !== this.generation) {

@@ -54,13 +54,13 @@
     .viewfinder-status:empty { display: none; }
     .resize-handle { position: absolute; z-index: 7; right: 0; bottom: 0; width: 52px; height: 52px; touch-action: none; cursor: nwse-resize; }
     .resize-handle::after { content: ""; position: absolute; right: 7px; bottom: 7px; width: 17px; height: 17px; border-right: 3px solid var(--muted); border-bottom: 3px solid var(--muted); }
-    .list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; margin-bottom: 14px; }
-    .list-title { margin: 0; font-size: 1.3rem; font-weight: 650; }
-    .list-actions { position: relative; display: flex; align-items: center; gap: 7px; }
+    .list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; min-height: 48px; margin-bottom: 14px; }
+    .list-actions { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; min-width: 0; max-width: 100%; }
+    .view-select { border: 0; font-size: 1.2rem; font-weight: 650; }
     .menu-panel { position: absolute; z-index: 8; right: 0; top: calc(100% + 6px); display: grid; gap: 5px; min-width: 160px; padding: 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px color-mix(in srgb, CanvasText 15%, transparent); }
     .menu-panel button { text-align: left; border: 0; background: transparent; padding: 9px; border-radius: 7px; }
     .menu-panel button:hover { background: var(--surface-raised); }
-    .scan-items { display: grid; gap: 9px; }
+    .scan-items { display: grid; gap: 9px; min-width: 0; width: 100%; }
     .scan-item { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); overflow: hidden; }
     .scan-summary { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; text-align: left; border: 0; background: transparent; padding: 13px 15px; }
     .scan-code { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -68,18 +68,60 @@
     .expand-mark { grid-column: 2; grid-row: 1 / span 3; transition: transform .15s ease; }
     .scan-item.expanded .expand-mark { transform: rotate(180deg); }
     .scan-details { padding: 0 15px 14px; border-top: 1px solid var(--line); }
+    .scan-input { margin: 12px 0 3px; overflow-wrap: anywhere; white-space: pre-wrap; font-variant-numeric: tabular-nums; }
+    .scan-meta { margin: 0 0 10px; color: var(--muted); font-size: .85rem; }
     .detail-grid { display: grid; grid-template-columns: minmax(90px, .7fr) minmax(0, 2fr); gap: 7px 12px; margin: 12px 0; font-size: .9rem; }
     .detail-grid dt { color: var(--muted); }
     .detail-grid dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
     .product-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
     .product-editor label { display: grid; gap: 4px; color: var(--muted); font-size: .82rem; }
     .product-editor input { min-width: 0; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); font-size: .9rem; }
+    .product-editor textarea { min-width: 0; width: 100%; min-height: 76px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: .9rem; }
+    .product-editor .inline-toggle { display: flex; align-items: center; gap: 8px; }
+    .product-editor .inline-toggle input { width: auto; }
     .product-canonical { grid-column: 1 / -1; color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
+    .product-editor [type=submit] { justify-self: start; }
     .source-list { display: grid; gap: 8px; margin: 10px 0; }
     .source-item { padding: 9px; border: 1px solid var(--line); border-radius: 8px; }
     .source-item h3 { margin: 0 0 5px; font-size: .9rem; }
     .source-item p { margin: 3px 0; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; white-space: pre-wrap; }
-    .product-scan-count { color: var(--muted); font-size: .88rem; }
+    .stock-item { width: 100%; min-width: 0; overflow: hidden; }
+    .stock-row { display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; width: 100%; min-height: 58px; padding: 8px 12px; overflow-x: auto; white-space: nowrap; }
+    .stock-product { flex: 0 0 min(180px, 32vw); overflow: hidden; text-overflow: ellipsis; }
+    .stock-place { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid var(--line); }
+    .stock-place-name { color: var(--muted); font-size: .86rem; }
+    .stock-quantity { min-width: 40px; min-height: 38px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-variant-numeric: tabular-nums; font-weight: 650; }
+    .stock-quantity:hover { border-color: var(--accent); background: var(--surface-raised); }
+    .stock-place-meta, .stock-movable { color: var(--muted); font-size: .82rem; }
+    .stock-movable { flex: 0 0 auto; padding: 5px 8px; border-radius: 8px; background: var(--surface); }
+    .stock-note { margin: 8px 12px 12px; color: var(--muted); font-size: .85rem; }
+    .count-row, .pick-row, .move-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .count-row, .pick-row, .move-row { justify-content: space-between; padding: 12px; }
+    .count-row, .pick-row { width: 100%; text-align: left; }
+    .count-product, .pick-product, .move-product { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .count-locations { display: flex; flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-width: 0; }
+    .count-place { display: flex; align-items: center; gap: 5px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+    .count-place-name { color: var(--text); font-weight: 600; }
+    .count-place-separator { height: 20px; border-left: 1px solid var(--line); }
+    .count-place-label { color: var(--muted); font-size: .76rem; }
+    .count-place-value, .count-place-capacity-value { color: var(--text); font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .count-place.is-selected.add { border-color: #238a4b; background: #238a4b; color: white; }
+    .count-place.is-selected.add .count-place-label, .count-place.is-selected.add .count-place-value, .count-place.is-selected.add .count-place-capacity-value { color: white; }
+    .count-place.is-selected.subtract { border-color: #bd3030; background: #bd3030; color: white; }
+    .count-place.is-selected.subtract .count-place-label, .count-place.is-selected.subtract .count-place-value, .count-place.is-selected.subtract .count-place-capacity-value { color: white; }
+    .count-number { min-width: 50px; min-height: 42px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 1.15rem; font-variant-numeric: tabular-nums; font-weight: 700; }
+    .count-row.is-highlighted, .pick-row.is-highlighted, .move-row.is-highlighted { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .pick-row.is-picked { background: color-mix(in srgb, var(--accent) 12%, var(--surface-raised)); }
+    .pick-toggle { flex: 0 0 auto; min-width: 90px; min-height: 38px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+    .pick-status { color: var(--muted); font-size: .84rem; }
+    .move-row { flex-wrap: wrap; cursor: pointer; }
+    .move-route { color: var(--muted); font-size: .86rem; }
+    .move-controls { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .move-units { min-width: 100px; min-height: 38px; }
+    .move-direction { min-height: 38px; }
+    .move-direction[aria-pressed=true] { border-color: var(--accent); }
+    .move-note { color: var(--muted); font-size: .82rem; }
+    .count-empty, .pick-empty, .move-empty { padding: 14px; color: var(--muted); }
     .delete-button { color: var(--danger); }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     input[type=file] { display: none; }
@@ -90,7 +132,7 @@
       .layout.stacked { grid-template-columns: minmax(0, 1fr); grid-template-areas: "scanner" "list"; }
       .layout.scanner-hidden { grid-template-columns: minmax(0, 1fr); grid-template-areas: "list"; }
     }
-    @media (max-width: 720px) { .list-title { font-size: 1.15rem; } .scanner { width: min(var(--scanner-width), calc(100vw - 24px)); } }
+    @media (max-width: 720px) { .scanner { width: min(var(--scanner-width), calc(100vw - 24px)); } }
     @media (max-width: 370px) { .list-head { flex-wrap: wrap; } .product-editor { grid-template-columns: minmax(0, 1fr); } }
   </style>
 </head>
@@ -98,19 +140,25 @@
   <main class="layout" id="layout">
     <section class="scan-list" aria-labelledby="list-title">
       <header class="list-head">
-        <h1 class="list-title" id="list-title">Scans</h1>
+        <h1 class="sr-only" id="list-title">Scans</h1>
         <div class="list-actions">
-          <label class="sr-only" for="list-mode">List view</label>
-          <select class="small-button" id="list-mode" aria-label="List view"><option value="scans">Scans</option><option value="products">Products</option></select>
+          <label class="sr-only" for="list-mode">Section</label>
+          <select class="small-button view-select" id="list-mode" aria-label="Section"><option value="scans">Scans</option><option value="products">Products</option><option value="counting">Counting</option><option value="picking">Picking</option><option value="stocking">Stocking</option></select>
           <label class="sr-only" for="product-order">Product order</label>
-          <select class="small-button" id="product-order" aria-label="Product order" hidden><option value="first-scan">First scan</option><option value="alphabetical">Alphabetical</option></select>
+          <select class="small-button" id="product-order" aria-label="Product order" hidden><option value="first-scan">First scan</option><option value="alphabetical">Alphabetical</option><option value="shelf-position">Shelf position</option></select>
+          <label class="sr-only" for="count-location">Count location</label>
+          <select class="small-button" id="count-location" aria-label="Count location" hidden></select>
+          <button class="small-button" id="unit-adjust-mode" type="button" aria-pressed="false" hidden>Add Unit</button>
+          <label class="sr-only" for="pick-order">Picking order</label>
+          <select class="small-button" id="pick-order" aria-label="Picking order" hidden><option value="most-empty">Most empty</option><option value="alphabetical">Alphabetical</option></select>
           <button class="icon-button" id="restore-scanner" type="button" aria-label="Show scanner" title="Show scanner" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 12h8"/></svg></button>
-          <button class="icon-button" id="list-menu-button" type="button" aria-label="Scans and products menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg></button>
+          <button class="icon-button" id="list-menu-button" type="button" aria-label="Data menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></svg></button>
           <div class="menu-panel" id="list-menu" hidden>
             <button type="button" id="export-json">Export</button>
             <button type="button" id="import-button">Import</button>
             <button type="button" id="clear-scans">Clear Scans</button>
             <button type="button" id="clear-products">Clear Products</button>
+            <button type="button" id="clear-counts">Clear Counts</button>
           </div>
           <input id="import-file" type="file" accept=".json,application/json">
         </div>

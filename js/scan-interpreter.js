@@ -182,15 +182,25 @@ async function lookupSource(name, lookup) {
   }
 }
 
-export async function lookupProduct(code, fetcher) {
+export function lookupSourceNames(code) {
+  const names = [];
+  if (code.length === 13 && /^97[89]/.test(code)) names.push("Open Library");
+  names.push("Open Food Facts");
+  return names;
+}
+
+export async function lookupProduct(code, fetcher, attemptedSources) {
   if (!isValidGtin(code)) throw new TypeError("Only valid GTIN-8, GTIN-12, GTIN-13, or GTIN-14 codes can be looked up");
   const request = fetcher || fetch;
+  const attempted = new Set(attemptedSources || []);
   const sources = [];
-  if (code.length === 13 && /^97[89]/.test(code)) {
+  if (lookupSourceNames(code).includes("Open Library") && !attempted.has("Open Library")) {
     const source = await lookupSource("Open Library", function () { return lookupOpenLibrary(code, request); });
     if (source) sources.push(source);
   }
-  sources.push(await lookupSource("Open Food Facts", function () { return lookupOpenFoodFacts(code, request); }));
+  if (!attempted.has("Open Food Facts")) {
+    sources.push(await lookupSource("Open Food Facts", function () { return lookupOpenFoodFacts(code, request); }));
+  }
   const product = {};
   sources.forEach(function (source) {
     if (source.product) Object.assign(product, source.product);
