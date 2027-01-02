@@ -28,4 +28,11 @@ Product edits affect the shared product record, so updated brand, variety, size,
 
 ## Lost or moved data
 
-Records are stored in browser local storage, scoped to the current browser and site origin. Use the list menu to export JSON before clearing browser data or moving to another device. Import merges records by their IDs.
+Products, scans, and planogram layouts are stored in browser local storage; imported GLB models are in IndexedDB. Both are scoped to the current browser and site origin. Export a ZIP before clearing browser data or moving to another device; it includes the saved model binaries.
+
+## Import problems
+
+- Import accepts Scantastic JSON, product-list JSON, earlier `{ catalog, layouts }` stocking-app exports, and ZIP files with a product JSON manifest and GLB files.
+- Product records blend by barcode. Existing populated fields and location counts are retained; imported fields fill gaps and imported metadata is added to the product's source list.
+- Use **Import site models ZIP** to fetch the bundled Cooler 1 catalog and models. This requires the site to be served over HTTP(S), not opened as a `file://` URL.
+- If a ZIP imports products but reports no stored models, check that its JSON model paths match `.glb` entries in the archive. Keep the GLBs and their paths together in the ZIP.

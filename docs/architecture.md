@@ -9,6 +9,10 @@ Scantastic is a static HTML page with styles and markup in the root [`index.html
 - `js/scan-list.js` renders scan events and their product details.
 - `js/product-list.js` renders editable products and the counting, picking, and stocking lists.
 - `js/app.js` owns persistence, import/export, clear actions, and coordination.
+- `js/catalog-import.js` converts supported catalog and legacy planogram formats into blended products and shelf layouts.
+- `js/planogram.js` renders the optional shelf view with imported models displayed in their shelf positions.
+- `js/model-viewer.js` loads GLB models from IndexedDB for the Planogram and expanded product details.
+- `js/asset-store.js` stores imported GLB files in IndexedDB.
 
 The viewer is first in portrait and on narrow screens. In landscape it sits at the left when its current width leaves enough space for the list; otherwise the list stacks beneath it.
 
@@ -31,10 +35,14 @@ The application stores independent JSON arrays under these local-storage keys:
 - `scantastic.product-order.v1`: product list sorting preference (`first-scan`, `alphabetical`, or `shelf-position`).
 - `scantastic.count-location.v1`: last selected location in Counting.
 - `scantastic.pick-order.v1`: Picking sort preference (`most-empty` or `alphabetical`).
+- `scantastic.planogram.v1`: display/shelf rows and their product slots, separate from stock counts and locations.
+- `scantastic.planogram-display.v1`: last selected planogram display.
 
-JSON export uses `{ version, products, scans }`. Import merges products and scan events by ID and also accepts older flat scan arrays. Clearing products keeps scan events and unlinks them from product records.
+ZIP export contains a `scantastic-export.json` manifest with `{ version, products, scans, planogram }` and each stored 3D model under `models/`; product model paths point to their files in the archive. Import blends products by ID: non-empty existing product values, counts, and locations remain authoritative, while imported source records and missing metadata are added. Imported products without locations use their planogram display as the display location and `BS` as backstock. Scan events merge by ID. Supported imports include Scantastic JSON, product-list JSON arrays or `{ products }`/`{ data }` objects, legacy `{ catalog, layouts }` planogram exports, and ZIP archives containing a product JSON file plus GLB assets. The built-in `cooler_1_3d_models.zip` is deployed beside the page and can be loaded from the data menu.
 
-Products own their location names because the same product can be stocked in places such as a display cooler, walk-in cart, shelf, floor, or damage area, while another product can have different locations. Each product has at most one capacity-limited display location; other locations are counted as backstock. These are free-text product-specific locations, not linked to planogram shelf IDs. Counting displays all locations on each product row and adjusts only the selected location. Clearing counts leaves locations and display capacities intact. Picking keeps a separate unit quantity per backstock location and is allowed when counts are unknown. Stocking confirms each picked line independently; a return move uses the alphabetically first backstock location. Confirming adjusts known source and destination counts while leaving unknown counts unknown. This is not sale-level depletion or lot accounting.
+GLB assets are stored in IndexedDB by product ID so the binary files do not consume local-storage space. ZIP export reads these assets from IndexedDB and packages them with the manifest for backup or transfer.
+
+Products own their location names because the same product can be stocked in places such as a display cooler, walk-in cart, shelf, floor, or damage area, while another product can have different locations. Each product has at most one capacity-limited display location; other locations are counted as backstock. These free-text product-specific locations are independent of planogram shelf rows. Counting displays all locations on each product row and adjusts only the selected location. Clearing counts leaves locations and display capacities intact. Picking keeps a separate unit quantity per backstock location and is allowed when counts are unknown. Stocking confirms each picked line independently; a return move uses the alphabetically first backstock location. Confirming adjusts known source and destination counts while leaving unknown counts unknown. This is not sale-level depletion or lot accounting.
 
 ## Lookup sources
 

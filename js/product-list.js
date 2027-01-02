@@ -1,3 +1,5 @@
+import { appendProductModel, clearModelViewers } from "./model-viewer.js";
+
 export function canonicalName(product) {
   return [product.brand, product.variety, product.size].filter(Boolean).join(" ").trim();
 }
@@ -145,7 +147,8 @@ function firstScanTime(product, scans) {
   return times.length ? Math.min(...times) : Number.POSITIVE_INFINITY;
 }
 
-export function renderProductList(root, products, scans, order, onSaveProduct) {
+export function renderProductList(root, products, scans, order, onSaveProduct, getModelAsset, onModelError) {
+  clearModelViewers(root);
   root.replaceChildren();
   const sorted = products.slice().sort(function (left, right) {
     if (order === "shelf-position") {
@@ -189,6 +192,9 @@ export function renderProductList(root, products, scans, order, onSaveProduct) {
     const details = document.createElement("div");
     details.className = "scan-details";
     details.hidden = true;
+    const modelHost = document.createElement("div");
+    modelHost.className = "product-model-host";
+    details.append(modelHost);
     details.append(createProductEditor(product, onSaveProduct));
     appendProductSources(details, product);
     summary.addEventListener("click", function () {
@@ -196,6 +202,15 @@ export function renderProductList(root, products, scans, order, onSaveProduct) {
       item.classList.toggle("expanded", expanded);
       summary.setAttribute("aria-expanded", String(expanded));
       details.hidden = !expanded;
+      if (expanded && getModelAsset && modelHost.dataset.requested !== "true") {
+        modelHost.dataset.requested = "true";
+        appendProductModel(modelHost, product.id, product.displayName || canonicalName(product) || product.id,
+          getModelAsset, {
+            className: "product-model-viewer",
+            cameraControls: true,
+            onError: onModelError
+          });
+      }
     });
     item.append(summary, details);
     root.append(item);
@@ -258,11 +273,18 @@ export function locationNames(products) {
 
 export function renderCountList(root, products, locationName, adjustmentMode, onAdjust) {
   root.replaceChildren();
-  const sorted = products.slice().sort(alphabetize);
+  const selectedLocation = String(locationName || "").trim().toLocaleLowerCase();
+  const sorted = products.filter(function (product) {
+    return selectedLocation ? (product.locations || []).some(function (location) {
+      return String(location.name || "").trim().toLocaleLowerCase() === selectedLocation;
+    }) : false;
+  }).slice().sort(alphabetize);
   if (!sorted.length) {
     const empty = document.createElement("div");
     empty.className = "count-empty";
-    empty.textContent = "Add products and locations to start counting.";
+    empty.textContent = selectedLocation
+      ? "No products are assigned to this location."
+      : "Add a location to start counting.";
     root.append(empty);
     return;
   }
